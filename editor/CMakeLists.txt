@@ -5,6 +5,8 @@ add_executable(DiggingJimBuilder
     src/HUD/Toolbar.cpp
     ${CMAKE_SOURCE_DIR}/game/src/Game/Game.cpp
     ${CMAKE_SOURCE_DIR}/game/src/Game/Settings.cpp
+    ${CMAKE_SOURCE_DIR}/game/src/Survival/World.cpp
+    ${CMAKE_SOURCE_DIR}/game/src/Survival/Menu.cpp
     ${CMAKE_SOURCE_DIR}/lib/tinyfiledialogs/tinyfiledialogs.c
     $<$<BOOL:${WIN32}>:res/builder.rc>
 )

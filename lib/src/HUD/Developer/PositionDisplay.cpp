@@ -33,6 +33,8 @@ void HUD::Developer::PositionDisplay::update(const Camera& camera, const std::st
 
 void HUD::Developer::PositionDisplay::draw(sf::RenderTarget& target, sf::RenderStates states) const
 {
+    // tint.frag samples `texture`; untextured rects crash if a shader is left on.
+    states.shader = nullptr;
     target.draw(m_background, states);
     target.draw(m_positionText, states);
 }

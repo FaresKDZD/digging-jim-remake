@@ -23,12 +23,20 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 	handleBoulderRoll(sourceIndex, direction);
 
 	const bool vacateFallable = isFallableEntity(sourceIndex);
-	const bool dug = Cave::Entity::isDirtLike(getEntityType(destinationIndex));
+	const Cave::Entity::Type destTypeBefore = getEntityType(destinationIndex);
+	const bool dug = Cave::Entity::isDirtLike(destTypeBefore);
+	const bool dugNebula = destTypeBefore == Cave::Entity::Type::Nebula
+		|| destTypeBefore == Cave::Entity::Type::NebulaRegen;
 
 	Cave::Entity::Animation sourceAnimation = caveEntities[sourceIndex].getAnimation();
-	// Water draws only via overlay — never crop surface frames into the slide wedge.
+	const bool destWasSurfaceElixir = destTypeBefore == Cave::Entity::Type::Elixir
+		&& isElixirSurface(destinationIndex);
+	const bool destWasPassableGate = isPassableGate(destinationIndex);
+	// Water / surface elixir / open gates draw via overlay — never crop host frames
+	// into the slide wedge (keeps Soul / monsters under Well-style restamps too).
 	Cave::Entity::Animation destinationAnimation =
-		(getEntityType(destinationIndex) == Cave::Entity::Type::Water)
+		(destTypeBefore == Cave::Entity::Type::Water || destWasSurfaceElixir
+			|| destWasPassableGate)
 		? Cave::Entity::Space().getAnimation()
 		: caveEntities[destinationIndex].getAnimation();
 	const Cave::Entity::Type sourceType = getEntityType(sourceIndex);
@@ -43,7 +51,7 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 
 	const bool moveBubble = isHiveBubbled(sourceIndex);
 
-	const bool destWasWater = getEntityType(destinationIndex) == Cave::Entity::Type::Water;
+	const bool destWasWater = destTypeBefore == Cave::Entity::Type::Water;
 	const bool moverLoggable = isWaterLoggable(caveEntities[sourceIndex]);
 	if (destWasWater && moverLoggable)
 		coverPassableGate(destinationIndex);
@@ -53,7 +61,15 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 		if (destinationIndex < static_cast<int>(m_waterUnder.size()))
 			m_waterUnder[static_cast<size_t>(destinationIndex)] = 0;
 	}
-	else if (!destWasWater)
+	else if (destWasSurfaceElixir && moverLoggable)
+		coverPassableGate(destinationIndex);
+	else if (destWasSurfaceElixir && !moverLoggable) {
+		if (destinationIndex < static_cast<int>(m_coveredGate.size()))
+			m_coveredGate[static_cast<size_t>(destinationIndex)] = Cave::Entity::Base();
+		if (destinationIndex < static_cast<int>(m_elixirSurfaceUnder.size()))
+			m_elixirSurfaceUnder[static_cast<size_t>(destinationIndex)] = 0;
+	}
+	else if (!destWasWater && !destWasSurfaceElixir)
 		coverPassableGate(destinationIndex);
 	caveEntities[destinationIndex] = std::move(caveEntities[sourceIndex]);
 	if (!restoreCoveredPassable(sourceIndex)) {
@@ -65,14 +81,16 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 	else if (ghostLook != 0) {
 		// Leaving an open gate: away-slide lives on the restored gate (same as other
 		// monsters). Stash look in homeIndex so the layered / tinted ghost can still draw.
-		// Water uses spawnCredit (unused for mode) — Update rebuilds a Space visual and
-		// copies spawnCredit so Fish/Genom tint follows under the water overlay.
-		if (getEntityType(sourceIndex) == Cave::Entity::Type::Water)
+		// Water / surface elixir use spawnCredit — Update rebuilds a Space visual and
+		// copies spawnCredit so Fish/Genom tint follows under the overlay.
+		if (getEntityType(sourceIndex) == Cave::Entity::Type::Water
+			|| getEntityType(sourceIndex) == Cave::Entity::Type::Elixir)
 			caveEntities[sourceIndex].spawnCredit = ghostLook;
 		else
 			caveEntities[sourceIndex].homeIndex = ghostLook;
 	}
-	if (getEntityType(sourceIndex) == Cave::Entity::Type::Water)
+	if (getEntityType(sourceIndex) == Cave::Entity::Type::Water
+		|| getEntityType(sourceIndex) == Cave::Entity::Type::Elixir)
 		caveEntities[sourceIndex].setAnimation(Cave::Entity::Space().getAnimation());
 
 	if (slideInc < 1) slideInc = 4;
@@ -87,10 +105,14 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 		transferParasiteOver(sourceIndex, destinationIndex);
 	if (Cave::Entity::isJimlin(sourceType))
 		transferJimlinParasite(sourceIndex, destinationIndex);
+	transferViroOver(sourceIndex, destinationIndex);
 	if (vacateFallable
 		&& sourceIndex >= 0 && sourceIndex < static_cast<int>(m_fallableVacated.size()))
 		m_fallableVacated[static_cast<size_t>(sourceIndex)] = 1;
 	if (dug) notifyFusion5Stimulus(destinationIndex);
+	// Walk-dig into nebula (Jim / Jimlin / monster): regen after the digger leaves.
+	if (dugNebula)
+		scheduleNebulaRegen(destinationIndex);
 
 	return true;
 }
@@ -204,6 +226,7 @@ bool Cave::Map::warpEntity(const int& sourceIndex, const Cave::Entity::Direction
 		transferJimlinParasite(sourceIndex, destinationIndex);
 	if (sourceType == Cave::Entity::Type::Jim || Cave::Entity::isHuntTarget(sourceType))
 		transferParasiteOver(sourceIndex, destinationIndex);
+	transferViroOver(sourceIndex, destinationIndex);
 
 	return true;
 }
@@ -242,11 +265,16 @@ bool Cave::Map::pushEntityTo(const int& sourceIndex, const int& pushedIndex, con
 
 	Cave::Entity::Animation sourceAmination = caveEntities[sourceIndex].getAnimation();
 	Cave::Entity::Animation pushedAmination = caveEntities[pushedIndex].getAnimation();
+	const bool destSurfaceElixir = getEntityType(destinationIndex) == Cave::Entity::Type::Elixir
+		&& isElixirSurface(destinationIndex);
 	Cave::Entity::Animation destinationAmination =
-		(getEntityType(destinationIndex) == Cave::Entity::Type::Water)
+		(getEntityType(destinationIndex) == Cave::Entity::Type::Water || destSurfaceElixir
+			|| isPassableGate(destinationIndex))
 		? Cave::Entity::Space().getAnimation()
 		: caveEntities[destinationIndex].getAnimation();
-	if (getEntityType(pushedIndex) == Cave::Entity::Type::Water)
+	if (getEntityType(pushedIndex) == Cave::Entity::Type::Water
+		|| (getEntityType(pushedIndex) == Cave::Entity::Type::Elixir && isElixirSurface(pushedIndex))
+		|| isPassableGate(pushedIndex))
 		pushedAmination = Cave::Entity::Space().getAnimation();
 	// Layered Genom / egg / Fish tint must ghost on the push cell; raw previous alone leaves color behind.
 	const Cave::Entity::Type pushedLookType = getEntityType(pushedIndex);
@@ -273,7 +301,8 @@ bool Cave::Map::pushEntityTo(const int& sourceIndex, const int& pushedIndex, con
 	if (!restoreCoveredPassable(sourceIndex)) {
 		caveEntities[sourceIndex] = Cave::Entity::Space();
 	}
-	if (getEntityType(sourceIndex) == Cave::Entity::Type::Water)
+	if (getEntityType(sourceIndex) == Cave::Entity::Type::Water
+		|| getEntityType(sourceIndex) == Cave::Entity::Type::Elixir)
 		caveEntities[sourceIndex].setAnimation(Cave::Entity::Space().getAnimation());
 
 	caveEntities[sourceIndex].applyAwayTransition(direction, sourceAmination);
@@ -283,6 +312,7 @@ bool Cave::Map::pushEntityTo(const int& sourceIndex, const int& pushedIndex, con
 		caveEntities[pushedIndex].homeIndex = eggLook;
 	if (pushBubble)
 		transferHiveBubble(pushedIndex, destinationIndex, direction);
+	transferViroOver(pushedIndex, destinationIndex);
 	m_jimlinParasiteFrames[static_cast<size_t>(sourceIndex)] = 0;
 	m_jimlinParasiteFrames[static_cast<size_t>(pushedIndex)] = srcParasite;
 	m_jimlinParasiteFrames[static_cast<size_t>(destinationIndex)] = pushedParasite;

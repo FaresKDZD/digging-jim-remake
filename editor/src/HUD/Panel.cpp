@@ -77,6 +77,13 @@ HUD::Editor::Panel::Panel(::Editor* editor) : m_editor(editor), m_tileRenderer(&
     if (m_entities.count(Cave::Entity::Type::Fish))
         m_fishLook = m_entities[Cave::Entity::Type::Fish].spawnCredit;
 
+    // Palette slot shows the surface strip so the wave FX reads clearly.
+    if (m_entities.count(Cave::Entity::Type::Elixir)) {
+        using E = Cave::Entity::Elixir;
+        m_entities[Cave::Entity::Type::Elixir].setAnimation(
+            Cave::Entity::Animation{ E::getSurfaceFrames(), Utils::TickCounter(E::SURFACE_COUNT) });
+    }
+
     m_builderMenu.setSize(sf::Vector2f(PANEL_W, 496.f - PALETTE_H));
     m_builderMenu.setFillColor(sf::Color(128, 128, 128));
     m_builderMenu.setPosition(sf::Vector2f(0.f, PALETTE_H));
@@ -137,6 +144,25 @@ void HUD::Editor::Panel::load()
     m_sbArrDown.emplace(m_sbTex, sf::IntRect({0,  16}, {16, 16}));
     m_sbThumb.emplace(m_sbTex, sf::IntRect({0,  32}, {16, 16}));
     m_sbBgTile.emplace(m_sbTex, sf::IntRect({16, 32}, {16, 16}));
+
+    m_elixirWaveOk = m_elixirWaveShader.loadFromFile(
+        "./assets/shaders/elixir_wave.frag", sf::Shader::Type::Fragment);
+    if (m_elixirWaveOk) {
+        m_elixirSlotRt.emplace(sf::Vector2u(32u, 32u));
+        m_elixirMaskRt.emplace(sf::Vector2u(32u, 32u));
+        m_elixirWaveRt.emplace(sf::Vector2u(32u, 32u));
+        m_elixirSlotRt->setSmooth(false);
+        m_elixirMaskRt->setSmooth(false);
+        m_elixirWaveRt->setSmooth(false);
+        m_elixirWaveShader.setUniform("time", 0.f);
+        m_elixirWaveShader.setUniform("tint", sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f });
+        m_elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 16.f, 16.f });
+        m_elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ 32.f, 32.f });
+        m_elixirWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ 32.f, 32.f });
+
+        m_elixirMaskRt->clear(sf::Color::Red);
+        m_elixirMaskRt->display();
+    }
 }
 
 int HUD::Editor::Panel::miniTileIndex(Cave::Entity::Type type)
@@ -228,6 +254,27 @@ int HUD::Editor::Panel::miniTileIndex(Cave::Entity::Type type)
     case T::Moss:             return 103;
     case T::Rose:             return 143;
     case T::RoseFly:          return 144;
+    case T::Puppeteer:        return 145;
+    case T::Squipus:          return 146;
+    case T::Buildit:          return 147;
+    case T::Patrol:           return 148;
+    case T::Quasar:           return 149;
+    case T::Sentinel:         return 150;
+    case T::Viro:             return 151;
+    case T::Shelled:          return 152;
+    case T::Snow:             return 153;
+    case T::SnowBoulder:      return 154;
+    case T::Yeti:             return 155;
+    case T::Sleeper:          return 156;
+    case T::SnowStorm:        return 157;
+    case T::Nebula:           return 158;
+    case T::Elixir:           return 159;
+    case T::Soul:             return 160;
+    case T::Funnel:           return 161;
+    case T::FunnelCrazed:     return 162;
+    case T::Mesmer:           return 163;
+    case T::Paragon:          return 3; // same mini as Diamond
+    case T::Zohal:            return 164;
     case T::MacowEggCook:
     case T::MacowEggCooked:   return 104;
     case T::Caterpillar:
@@ -379,6 +426,8 @@ void HUD::Editor::Panel::update(const Camera& panelCamera, const Camera* caveCam
                     m_entities[type].setAnimationFrame(0);
                 else if (type == Cave::Entity::Type::Rose)
                     ; // Hold last grow frame — never loop the sprout strip in the palette.
+                else if (type == Cave::Entity::Type::Sleeper)
+                    m_entities[type].setAnimationFrame(0); // Sleep pose (sleeper_sleep frame 0).
                 else if (type == Cave::Entity::Type::Mole) {
                     if (m_entities[type].direction == Cave::Entity::Direction::NO_DIRECTION)
                         m_entities[type].direction = Cave::Entity::Direction::UP;
@@ -387,7 +436,12 @@ void HUD::Editor::Panel::update(const Camera& panelCamera, const Camera* caveCam
                 else
                     m_entities[type].updateAnimation();
             }
-            entities.push_back(m_entities[type]);
+            // Elixir / Soul are restamped with color-wave FX over Space (alpha shows empty).
+            if (type == Cave::Entity::Type::Elixir
+                || type == Cave::Entity::Type::Soul)
+                entities.push_back(Cave::Entity::Space());
+            else
+                entities.push_back(m_entities[type]);
         }
 
     m_tileRenderer.updateTexture(entities, position, sf::IntRect({ 0, 0 }, { 3, 10 }), 2,
@@ -498,7 +552,8 @@ void HUD::Editor::Panel::draw(sf::RenderTarget& target, sf::RenderStates states)
                 const Cave::Entity::Type slotType = getType(x, y);
                 if (slotType != Cave::Entity::Type::Water
                     && slotType != Cave::Entity::Type::Coral
-                    && slotType != Cave::Entity::Type::Parasite)
+                    && slotType != Cave::Entity::Type::Parasite
+                    && slotType != Cave::Entity::Type::Viro)
                     continue;
                 const int visY = y - m_scrollRow;
                 sf::RectangleShape bg(sf::Vector2f(32.f, 32.f));
@@ -512,6 +567,86 @@ void HUD::Editor::Panel::draw(sf::RenderTarget& target, sf::RenderStates states)
         }
     }
     m_tileRenderer.render(target, states);
+
+    // Draw a palette cell with the elixir color-wave post-FX.
+    // crazed=true → R+G mask (same extreme sat as FunnelCrazed / Paragon).
+    auto drawElixirWavedSlot = [&](int slotX, int slotY, int texIdx, bool crazed = false) {
+        const int visY = slotY - m_scrollRow;
+        if (visY < 0 || visY >= VISIBLE_PALETTE_ROWS) return;
+        const sf::Vector2f panelPos = m_background.getPosition();
+        const float sx = slotX * 34.f + 2.f + panelPos.x;
+        const float sy = static_cast<float>(visY) * 34.f + 2.f + panelPos.y;
+        const int col = texIdx % 16;
+        const int row = texIdx / 16;
+        const sf::Texture& tiles = m_editor->game.imageManager.getTexture(Image::Texture::CaveTiles);
+        sf::Sprite sprite(tiles, sf::IntRect({ col * 32, row * 32 }, { 32, 32 }));
+        sprite.setPosition({ sx, sy });
+
+        if (m_elixirWaveOk && m_elixirSlotRt && m_elixirMaskRt && m_elixirWaveRt) {
+            m_elixirSlotRt->clear(sf::Color::Transparent);
+            {
+                sf::RenderStates copy;
+                copy.blendMode = sf::BlendNone;
+                m_elixirSlotRt->draw(sf::Sprite(tiles,
+                    sf::IntRect({ col * 32, row * 32 }, { 32, 32 })), copy);
+            }
+            m_elixirSlotRt->display();
+
+            // crazed=true used for Paragon → R+B hyper-neon (same as in-game frame=2).
+            m_elixirMaskRt->clear(crazed
+                ? sf::Color(255, 0, 255)
+                : sf::Color::Red);
+            m_elixirMaskRt->display();
+
+            {
+                const bool fixed = m_editor->game.getGameOptions().fixedColours;
+                m_elixirWaveShader.setUniform("tint", fixed
+                    ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                    : sf::Glsl::Vec3{
+                        static_cast<float>(std::clamp(m_editor->game.getHue(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(m_editor->game.getSat(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(m_editor->game.getLum(), 0, 200)) / 200.f,
+                    });
+            }
+            m_elixirWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+            m_elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ sx + 16.f, sy + 16.f });
+            m_elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ 32.f, 32.f });
+            m_elixirWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ 32.f, 32.f });
+            m_elixirWaveShader.setUniform("elixirMask", m_elixirMaskRt->getTexture());
+
+            m_elixirWaveRt->clear(sf::Color::Transparent);
+            {
+                sf::RenderStates copy;
+                copy.blendMode = sf::BlendNone;
+                copy.shader = &m_elixirWaveShader;
+                m_elixirWaveRt->draw(sf::Sprite(m_elixirSlotRt->getTexture()), copy);
+            }
+            m_elixirWaveRt->display();
+
+            sf::Sprite waved(m_elixirWaveRt->getTexture());
+            waved.setPosition({ sx, sy });
+            target.draw(waved, noShader);
+        }
+        else {
+            target.draw(sprite, noShader);
+        }
+    };
+
+    // Elixir palette slot: Space underlay (tile layer) + surface strip overlay (+ wave).
+    if (m_entities.count(Cave::Entity::Type::Elixir)) {
+        drawElixirWavedSlot(ElixirSlotX, ElixirSlotY,
+            m_entities.at(Cave::Entity::Type::Elixir).getCurrentTextureIndex());
+    }
+    // Soul palette slot: same color waves over the idle/forming sprite.
+    if (m_entities.count(Cave::Entity::Type::Soul)) {
+        drawElixirWavedSlot(SoulSlotX, SoulSlotY,
+            m_entities.at(Cave::Entity::Type::Soul).getCurrentTextureIndex());
+    }
+    // Paragon: diamond sprite + crazed-Funnel intensity waves.
+    if (m_entities.count(Cave::Entity::Type::Paragon)) {
+        drawElixirWavedSlot(ParagonSlotX, ParagonSlotY,
+            m_entities.at(Cave::Entity::Type::Paragon).getCurrentTextureIndex(), true);
+    }
     target.draw(m_selectedBox, noShader);
     if (m_sbBgTile)
     {
@@ -1217,7 +1352,7 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 55: return Cave::Entity::Type::Portal;
     case 56: return Cave::Entity::Type::ObsidianWall;
     case 57: return Cave::Entity::Type::Lava;
-    case 58: return Cave::Entity::Type::Mole;
+    case 58: return Cave::Entity::Type::Buildit;
     case 59: return Cave::Entity::Type::Spinner;
     case 60: return Cave::Entity::Type::Blob;
     case 61: return Cave::Entity::Type::Sludg;
@@ -1239,7 +1374,7 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 77: return Cave::Entity::Type::Charia;
     case 78: return Cave::Entity::Type::Worm;
     case 79: return Cave::Entity::Type::Plankton;
-    case 80: return Cave::Entity::Type::Predator;
+    case 80: return Cave::Entity::Type::Mole;
     case 81: return Cave::Entity::Type::MacowEgg;
     case 82: return Cave::Entity::Type::Macow;
     case 83: return Cave::Entity::Type::Jelly;
@@ -1258,6 +1393,26 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 96: return Cave::Entity::Type::Agent;
     case 97: return m_godType;
     case 98: return m_jimlinType;
+    case 99: return Cave::Entity::Type::Puppeteer;
+    case 100: return Cave::Entity::Type::Squipus;
+    case 101: return Cave::Entity::Type::Predator;
+    case 102: return Cave::Entity::Type::Patrol;
+    case 103: return Cave::Entity::Type::Quasar;
+    case 104: return Cave::Entity::Type::Sentinel;
+    case 105: return Cave::Entity::Type::Viro;
+    case 106: return Cave::Entity::Type::Shelled;
+    case 107: return Cave::Entity::Type::Snow;
+    case 108: return Cave::Entity::Type::SnowBoulder;
+    case 109: return Cave::Entity::Type::Yeti;
+    case 110: return Cave::Entity::Type::Sleeper;
+    case 111: return Cave::Entity::Type::SnowStorm;
+    case 112: return Cave::Entity::Type::Nebula;
+    case 113: return Cave::Entity::Type::Elixir;
+    case 114: return Cave::Entity::Type::Soul;
+    case 115: return Cave::Entity::Type::Funnel;
+    case 116: return Cave::Entity::Type::Mesmer;
+    case 117: return Cave::Entity::Type::Paragon;
+    case 118: return Cave::Entity::Type::Zohal;
     default: return Cave::Entity::Type::NoType;
     }
 }
@@ -1433,6 +1588,27 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
     case Cave::Entity::Type::Coral: return "Coral";
     case Cave::Entity::Type::Parasite: return "Parasite";
     case Cave::Entity::Type::Agent: return "Agent";
+    case Cave::Entity::Type::Puppeteer: return "Puppeteer";
+    case Cave::Entity::Type::Squipus: return "Squipus";
+    case Cave::Entity::Type::Buildit: return "Buildit";
+    case Cave::Entity::Type::Patrol: return "Patrol";
+    case Cave::Entity::Type::Quasar: return "Quasar";
+    case Cave::Entity::Type::Sentinel: return "Sentinel";
+    case Cave::Entity::Type::Viro: return "Viro";
+    case Cave::Entity::Type::Shelled: return "Shelled";
+    case Cave::Entity::Type::Snow: return "Snow";
+    case Cave::Entity::Type::SnowBoulder: return "Snow Boulder";
+    case Cave::Entity::Type::Yeti: return "Yeti";
+    case Cave::Entity::Type::Sleeper: return "Sleeper";
+    case Cave::Entity::Type::SnowStorm: return "Snow Storm";
+    case Cave::Entity::Type::Nebula: return "Nebula";
+    case Cave::Entity::Type::Elixir: return "Elixir";
+    case Cave::Entity::Type::Soul: return "Soul";
+    case Cave::Entity::Type::Funnel: return "Funnel";
+    case Cave::Entity::Type::FunnelCrazed: return "Crazed Funnel";
+    case Cave::Entity::Type::Mesmer: return "Mesmer";
+    case Cave::Entity::Type::Paragon: return "Paragon";
+    case Cave::Entity::Type::Zohal: return "Zohal";
     case Cave::Entity::Type::Lock: return "Lock";
     case Cave::Entity::Type::Key: return "Key";
     case Cave::Entity::Type::Spinel: return "Spinel";
@@ -1600,6 +1776,27 @@ Cave::Entity::Base HUD::Editor::Panel::getNewEntity(Cave::Entity::Type type) {
     case Cave::Entity::Type::CoralBud:        return Cave::Entity::CoralBud();
     case Cave::Entity::Type::Parasite:        return Cave::Entity::Parasite();
     case Cave::Entity::Type::Agent:           return Cave::Entity::Agent();
+    case Cave::Entity::Type::Puppeteer:       return Cave::Entity::Puppeteer();
+    case Cave::Entity::Type::Squipus:         return Cave::Entity::Squipus();
+    case Cave::Entity::Type::Buildit:         return Cave::Entity::Buildit();
+    case Cave::Entity::Type::Patrol:          return Cave::Entity::Patrol();
+    case Cave::Entity::Type::Quasar:          return Cave::Entity::Quasar();
+    case Cave::Entity::Type::Sentinel:        return Cave::Entity::Sentinel();
+    case Cave::Entity::Type::Viro:            return Cave::Entity::Viro();
+    case Cave::Entity::Type::Shelled:         return Cave::Entity::Shelled();
+    case Cave::Entity::Type::Snow:            return Cave::Entity::Snow();
+    case Cave::Entity::Type::SnowBoulder:     return Cave::Entity::SnowBoulder();
+    case Cave::Entity::Type::Yeti:            return Cave::Entity::Yeti();
+    case Cave::Entity::Type::Sleeper:         return Cave::Entity::Sleeper();
+    case Cave::Entity::Type::SnowStorm:       return Cave::Entity::SnowStorm();
+    case Cave::Entity::Type::Nebula:          return Cave::Entity::Nebula();
+    case Cave::Entity::Type::Elixir:          return Cave::Entity::Elixir();
+    case Cave::Entity::Type::Soul:            return Cave::Entity::Soul();
+    case Cave::Entity::Type::Funnel:          return Cave::Entity::Funnel();
+    case Cave::Entity::Type::FunnelCrazed:    return Cave::Entity::FunnelCrazed();
+    case Cave::Entity::Type::Mesmer:          return Cave::Entity::Mesmer();
+    case Cave::Entity::Type::Paragon:         return Cave::Entity::Paragon();
+    case Cave::Entity::Type::Zohal:           return Cave::Entity::Zohal();
     case Cave::Entity::Type::Lock:            return Cave::Entity::Lock();
     case Cave::Entity::Type::Key:             return Cave::Entity::Key();
     case Cave::Entity::Type::Spinel:          return Cave::Entity::Spinel();

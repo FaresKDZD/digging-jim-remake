@@ -6,9 +6,8 @@ namespace Cave::Entity {
 
     /**
      * @class TrapOpen
-     * @brief Transparent open animation drawn as an overlay above a released
-     * monster (lives in m_cosmicOver, not the cave cell). Same underlay idea as
-     * TrapFilling / TrapFull cages.
+     * @brief Transparent open animation above a released monster (stored in
+     * m_cosmicOver, restamped with trap cages under surface elixir).
      */
     class TrapOpen : public Base {
     public:

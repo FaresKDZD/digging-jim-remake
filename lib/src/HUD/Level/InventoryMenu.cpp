@@ -40,8 +40,16 @@ Cave::Entity::Base HUD::Level::InventoryMenu::makeItemIcon(const Cave::Map::Inve
     case T::HollowDiamond:  return Cave::Entity::HollowDiamond();
     case T::TimeBomb:       return Cave::Entity::TimeBomb();
     case T::Landmine:
-        // Fixed variant — do not cycle the four landmine skins.
+        // Fixed variant ? do not cycle the four landmine skins.
         return Cave::Entity::Base(T::Landmine, Cave::Entity::Landmine::FRAME_BASE);
+    case T::Buildit: {
+        using B = Cave::Entity::Buildit;
+        const int frame = (slot.trapLook >= B::FRAME_BASE
+            && slot.trapLook < B::FRAME_BASE + B::FRAME_COUNT)
+            ? slot.trapLook
+            : B::FRAME_BASE;
+        return Cave::Entity::Base(T::Buildit, frame);
+    }
     case T::Key:            return Cave::Entity::Key();
     case T::MacowEgg:       return Cave::Entity::MacowEgg();
     case T::MacowEggCooked: return Cave::Entity::MacowEggCooked();

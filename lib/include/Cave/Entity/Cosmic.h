@@ -242,15 +242,31 @@ namespace Cave::Entity {
             { "Parasite", Type::Parasite },
             { "Agent", Type::Agent },
             { "Rose Fly", Type::RoseFly },
+            { "Puppeteer", Type::Puppeteer },
+            { "Squipus", Type::Squipus },
+            { "Patrol", Type::Patrol },
+            { "Quasar", Type::Quasar },
+            { "Sentinel", Type::Sentinel },
+            { "Viro", Type::Viro },
+            { "Shelled", Type::Shelled },
+            { "Yeti", Type::Yeti },
+            { "Sleeper", Type::Sleeper },
+            { "Snow Storm", Type::SnowStorm },
+            { "Soul", Type::Soul },
+            { "Funnel", Type::Funnel },
+            { "Mesmer", Type::Mesmer },
+            { "Zohal", Type::Zohal },
         };
 
         static constexpr int VITUS_OPTION_COUNT =
             static_cast<int>(sizeof(VITUS_OPTIONS) / sizeof(VITUS_OPTIONS[0]));
 
         static constexpr uint64_t defaultVitusMask() {
-            return VITUS_OPTION_COUNT >= 64
-                ? ~0ull
-                : ((1ull << VITUS_OPTION_COUNT) - 1ull);
+            uint64_t mask = 0;
+            const int n = VITUS_OPTION_COUNT < 64 ? VITUS_OPTION_COUNT : 64;
+            for (int i = 0; i < n; ++i)
+                mask |= (1ull << i);
+            return mask;
         }
 
         struct Settings {

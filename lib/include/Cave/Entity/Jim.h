@@ -18,6 +18,16 @@ namespace Cave::Entity {
         static constexpr int MAGMA_FIRE_FRAME_COUNT = 8;
         static constexpr int MAGMA_FIRE_ANIM_DIV = 8;                  // overlay loop cadence
 
+        /// @brief Snow dig freeze (2× magma dig pace). At max: lock 2s, then cool.
+        static constexpr int FREEZE_COLD_FPS = MAGMA_HEAT_FPS;
+        static constexpr int FREEZE_COLD_MAX = FREEZE_COLD_FPS * 3;     // 3s dig → frozen lock
+        static constexpr int FREEZE_COLD_STAGE1 = FREEZE_COLD_FPS * 1;  // first 1s: no overlay
+        static constexpr int FREEZE_COLD_STAGE2 = FREEZE_COLD_FPS * 2;  // next 1s: frames 0-1
+        static constexpr int FREEZE_COLD_COOL_RATE = 4;
+        static constexpr int FREEZE_LOCK_FRAMES = FREEZE_COLD_FPS * 2;  // 2s immobilized at max
+        static constexpr int FREEZE_OVERLAY_FRAME_COUNT = 4;
+        static constexpr int FREEZE_OVERLAY_ANIM_DIV = 8;
+
         /// @brief Underwater breath overlay (10 frames).
         /// Deplete: 2s→even, 0.125s→odd, then 0.125s on frame 10 before drown (10.625s total).
         static constexpr int BREATH_FPS = MAGMA_HEAT_FPS;

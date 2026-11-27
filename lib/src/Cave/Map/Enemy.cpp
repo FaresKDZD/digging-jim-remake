@@ -16,6 +16,289 @@ void Cave::Map::updateProtoza(const int& index) {
 	tryWallFollowEmpty(index, false);
 }
 
+void Cave::Map::updateYeti(const int& index) {
+	if (handleEnemyBasicUpdate(index)) return;
+	if (getEntityType(index) != Cave::Entity::Type::Yeti) return;
+	const int from = index;
+	tryWallFollowEmpty(index, false);
+	// Vacated cell gets a single-tile freeze trail (3s).
+	if (getEntityType(from) != Cave::Entity::Type::Yeti)
+		spawnYetiFreezeTrail(from);
+}
+
+void Cave::Map::updateSleeper(const int& index) {
+	using S = Cave::Entity::Sleeper;
+	if (getEntityType(index) != Cave::Entity::Type::Sleeper) return;
+
+	auto sleeperCell = [this](int from) {
+		if (getEntityType(from) == Cave::Entity::Type::Sleeper) return from;
+		const int below = getIndex(from, Cave::Entity::Direction::DOWN);
+		if (inBounds(below) && getEntityType(below) == Cave::Entity::Type::Sleeper)
+			return below;
+		const int left = getIndex(from, Cave::Entity::Direction::LEFT);
+		if (inBounds(left) && getEntityType(left) == Cave::Entity::Type::Sleeper)
+			return left;
+		const int right = getIndex(from, Cave::Entity::Direction::RIGHT);
+		if (inBounds(right) && getEntityType(right) == Cave::Entity::Type::Sleeper)
+			return right;
+		return OUT_OF_BOUNDS_INDEX;
+	};
+
+	auto setSleepTraits = [](Cave::Entity::Base& e, bool on) {
+		if (on) {
+			e.addTrait(Cave::Entity::Trait::Pushable);
+			e.addTrait(Cave::Entity::Trait::Slippery);
+		}
+		else {
+			e.removeTrait(Cave::Entity::Trait::Pushable);
+			e.removeTrait(Cave::Entity::Trait::Slippery);
+		}
+	};
+
+	auto holdSleepPose = [this](int cell) {
+		if (getEntityType(cell) != Cave::Entity::Type::Sleeper) return;
+		Cave::Entity::Base& e = caveEntities[static_cast<size_t>(cell)];
+		if (!S::isSleepPhase(e)) return;
+		const int frame = S::sleepFrame(e);
+		e.setAnimation(S::sleepAnimation(frame));
+		e.setAnimationFrame(frame);
+	};
+
+	auto sleeperSleepFall = [this, &sleeperCell, &holdSleepPose](int cell) {
+		holdSleepPose(cell);
+		if (getEntityTransitioning(cell) && !getEntityFalling(cell)
+			&& !caveEntities[static_cast<size_t>(cell)].airborne
+			&& !caveEntities[static_cast<size_t>(cell)].fallPending)
+			return;
+
+		constexpr Cave::Entity::Direction gravity = Cave::Entity::Direction::DOWN;
+		updateFallableEntityDirection(cell, gravity);
+		const int ahead = getIndex(cell, gravity);
+		if (handleEntityFalling(cell, ahead, gravity)
+			|| tryJimlinBlockTransport(ahead)
+			|| handleEntityLanding(cell, ahead)
+			|| handleEntitySlip(cell, ahead, gravity)) {
+			const int after = sleeperCell(cell);
+			if (inBounds(after)) {
+				holdSleepPose(after);
+				setEntityMoving(after, false);
+			}
+			return;
+		}
+		holdSleepPose(cell);
+		setEntityMoving(cell, false);
+	};
+
+	auto beginToSleep = [this, &setSleepTraits](int cell) {
+		Cave::Entity::Base& e = caveEntities[static_cast<size_t>(cell)];
+		setSleepTraits(e, true);
+		e.falling = false;
+		e.fallPending = false;
+		e.airborne = false;
+		e.moving = false;
+		if (e.isFullyInTile())
+			e.clearTransition();
+		S::setMode(e, S::MODE_TO_SLEEP);
+		S::setSleepFrame(e, S::SLEEP_COUNT - 1);
+		e.stuckTicks = 0;
+		e.dutyTicks = 0;
+		e.setAnimation(S::sleepAnimation(S::SLEEP_COUNT - 1));
+		e.setAnimationFrame(S::SLEEP_COUNT - 1);
+	};
+
+	auto jimInDetectRange = [this](int cell, int prey) {
+		if (!inBounds(cell) || !inBounds(prey)) return false;
+		const int dx = (cell % width) - (prey % width);
+		const int dy = (cell / width) - (prey / width);
+		const int adx = dx < 0 ? -dx : dx;
+		const int ady = dy < 0 ? -dy : dy;
+		return adx <= S::DETECT_RADIUS && ady <= S::DETECT_RADIUS;
+	};
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	int mode = S::mode(ent);
+
+	if (S::isSleepPhase(ent)) {
+		if (editorIdle()) {
+			holdSleepPose(index);
+			return;
+		}
+		if (handleEnemyDeath(index)) return;
+
+		Cave::Entity::Base* live = &caveEntities[static_cast<size_t>(index)];
+		mode = S::mode(*live);
+		setSleepTraits(*live, true);
+
+		if (mode == S::MODE_TO_SLEEP) {
+			int frame = S::sleepFrame(*live);
+			if (frame > 0) {
+				--frame;
+				S::setSleepFrame(*live, frame);
+				live->setAnimationFrame(frame);
+			}
+			else {
+				S::setMode(*live, S::MODE_SLEEPING);
+				S::setSleepFrame(*live, 0);
+				live->stuckTicks = 0;
+				live->dutyTicks = 0;
+				live->setAnimationFrame(0);
+				mode = S::MODE_SLEEPING;
+			}
+			sleeperSleepFall(index);
+			return;
+		}
+
+		if (mode == S::MODE_REGRESS) {
+			const int preyR = nearestJimIndex(index);
+			if (jimInDetectRange(index, preyR) && m_jimMovedThisTick) {
+				// Stir again — keep the current sleep frame as the wake stage.
+				S::setMode(*live, S::MODE_SLEEPING);
+				live->stuckTicks = 1;
+				live->dutyTicks = 0;
+				holdSleepPose(index);
+				sleeperSleepFall(index);
+				return;
+			}
+			int frame = S::sleepFrame(*live);
+			if (frame > 0) {
+				--frame;
+				S::setSleepFrame(*live, frame);
+				live->setAnimationFrame(frame);
+			}
+			else {
+				S::setMode(*live, S::MODE_SLEEPING);
+				S::setSleepFrame(*live, 0);
+				live->stuckTicks = 0;
+				live->dutyTicks = 0;
+				live->setAnimationFrame(0);
+				mode = S::MODE_SLEEPING;
+			}
+			sleeperSleepFall(index);
+			return;
+		}
+
+		if (mode == S::MODE_RISING) {
+			// One-tick hold on sleep frame 3, then chase.
+			setSleepTraits(*live, false);
+			live->falling = false;
+			live->fallPending = false;
+			live->airborne = false;
+			live->moving = false;
+			S::setMode(*live, S::MODE_AWAKE);
+			live->stuckTicks = 0;
+			live->dutyTicks = 0;
+			live->setAnimation(S::awakeAnimation());
+			return;
+		}
+
+		// MODE_SLEEPING — wake stages driven by Jim movement in 11x11.
+		holdSleepPose(index);
+		const int prey = nearestJimIndex(index);
+		const bool inRange = jimInDetectRange(index, prey);
+		if (inRange && m_jimMovedThisTick) {
+			live->dutyTicks = 0;
+			++live->stuckTicks;
+			if (live->stuckTicks >= S::WAKE_TILES) {
+				live->stuckTicks = 0;
+				int stage = S::sleepFrame(*live);
+				if (stage < 2) {
+					++stage;
+					S::setSleepFrame(*live, stage);
+					live->setAnimationFrame(stage);
+				}
+				else {
+					// Third 5-tile burst: show frame 3, then rise next tick.
+					S::setSleepFrame(*live, 3);
+					live->setAnimationFrame(3);
+					S::setMode(*live, S::MODE_RISING);
+				}
+			}
+		}
+		else if (inRange) {
+			++live->dutyTicks;
+			const int stage = S::sleepFrame(*live);
+			const int limit = (stage >= 2) ? S::STOP_TICKS_STAGE2
+				: (stage >= 1) ? S::STOP_TICKS_STAGE1
+				: 0;
+			if (limit > 0 && live->dutyTicks >= limit) {
+				live->dutyTicks = 0;
+				live->stuckTicks = 0;
+				if (stage <= 1) {
+					S::setSleepFrame(*live, 0);
+					live->setAnimationFrame(0);
+				}
+				else {
+					S::setMode(*live, S::MODE_REGRESS);
+				}
+			}
+		}
+		else {
+			// Left the wake zone — cool back toward deep sleep.
+			live->stuckTicks = 0;
+			if (S::sleepFrame(*live) > 0) {
+				++live->dutyTicks;
+				const int stage = S::sleepFrame(*live);
+				const int limit = (stage >= 2) ? S::STOP_TICKS_STAGE2 : S::STOP_TICKS_STAGE1;
+				if (live->dutyTicks >= limit) {
+					live->dutyTicks = 0;
+					if (stage <= 1) {
+						S::setSleepFrame(*live, 0);
+						live->setAnimationFrame(0);
+					}
+					else {
+						S::setMode(*live, S::MODE_REGRESS);
+					}
+				}
+			}
+			else {
+				live->dutyTicks = 0;
+			}
+		}
+
+		sleeperSleepFall(index);
+		return;
+	}
+
+	// MODE_AWAKE — chase Jim until catch / out of range / inaccessible timeout.
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+
+	Cave::Entity::Base& self = caveEntities[static_cast<size_t>(index)];
+	setSleepTraits(self, false);
+
+	const int prey = nearestJimIndex(index);
+	if (!jimInDetectRange(index, prey)) {
+		beginToSleep(index);
+		sleeperSleepFall(index);
+		return;
+	}
+
+	const bool adjacent = inBounds(prey) && isAdjacentCell(index, prey);
+	const Cave::Entity::Direction dir = findPathToJim(index);
+	const bool accessible = adjacent
+		|| dir != Cave::Entity::Direction::NO_DIRECTION;
+	if (!accessible) {
+		++self.dutyTicks;
+		if (self.dutyTicks >= S::INACCESSIBLE_TICKS) {
+			beginToSleep(index);
+			sleeperSleepFall(index);
+			return;
+		}
+		setEntityMoving(index, false);
+		return;
+	}
+
+	self.dutyTicks = 0;
+	if (getEntityTransitioning(index)) return;
+	if (dir != Cave::Entity::Direction::NO_DIRECTION) {
+		tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir);
+		return;
+	}
+	// Adjacent but pathfinder quiet — stand ready; contact kill is via death check.
+	setEntityMoving(index, false);
+}
+
 void Cave::Map::updateMimic(const int& index) {
 	if (caveEntities[index].spawnCredit == Cave::Entity::Mimic::MODE_TURNING) {
 		setEntityMoving(index, false);
@@ -2315,7 +2598,10 @@ void Cave::Map::updateGrouper(const int& index) {
 
 void Cave::Map::agentDetonateMovers(const int& index) {
 	using A = Cave::Entity::Agent;
+	using P = Cave::Entity::Puppeteer;
 	if (!inBounds(index) || !A::isAggroWaving(caveEntities[index]))
+		return;
+	if (P::isUnderPossess(caveEntities[static_cast<size_t>(index)]))
 		return;
 	const int ax = index % width;
 	const int ay = index / width;
@@ -2357,14 +2643,249 @@ void Cave::Map::updateAgentWaveKills() {
 	if (editorIdle()) return;
 	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
 	using A = Cave::Entity::Agent;
+	using P = Cave::Entity::Puppeteer;
 	for (int i = 0; i < width * height; ++i) {
 		if (getEntityType(i) != Cave::Entity::Type::Agent) continue;
-		if (!A::isAggroWaving(caveEntities[static_cast<size_t>(i)])) continue;
+		const Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (P::isUnderPossess(ent)) continue;
+		if (!A::isAggroWaving(ent)) continue;
 		agentDetonateMovers(i);
 		// Agent itself may have been caught in a neighbour blast.
 		if (!inBounds(i) || getEntityType(i) != Cave::Entity::Type::Agent)
 			continue;
 	}
+}
+
+void Cave::Map::puppeteerBeginPossess(const int& index) {
+	using P = Cave::Entity::Puppeteer;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Puppeteer) return;
+
+	std::vector<int> candidates;
+	candidates.reserve(64);
+	for (int i = 0; i < width * height; ++i) {
+		if (i == index) continue;
+		const Cave::Entity::Type type = getEntityType(i);
+		if (!P::canPossess(type)) continue;
+		if (P::isHunting(caveEntities[static_cast<size_t>(i)])) continue;
+		candidates.push_back(i);
+	}
+	while (static_cast<int>(candidates.size()) > P::POSSESS_COUNT) {
+		const int pick = Utils::randomInteger(0, static_cast<int>(candidates.size()) - 1);
+		candidates[static_cast<size_t>(pick)] = candidates.back();
+		candidates.pop_back();
+	}
+
+	P::startIntroAura(caveEntities[static_cast<size_t>(index)], index);
+	for (int cell : candidates) {
+		Cave::Entity::Base& victim = caveEntities[static_cast<size_t>(cell)];
+		// Agents must not keep aggro watch / wave kills while possessed.
+		if (victim.getType() == Cave::Entity::Type::Agent) {
+			using A = Cave::Entity::Agent;
+			victim.spawnCredit = A::MODE_CALM;
+			victim.extra = 0;
+			victim.setAnimation(A::idleAnimation());
+			victim.setAnimationReverse(false);
+			setEntityMoving(cell, false);
+		}
+		P::startIntroAura(victim, index);
+	}
+	if (m_game)
+		m_game->soundManager.play(Sound::Effect::Puppeteer);
+}
+
+void Cave::Map::puppeteerEndPossess(const int& index) {
+	using P = Cave::Entity::Puppeteer;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (!P::hasAura(ent)) continue;
+		if (ent.puppeteerOwner != index && i != index) continue;
+		P::startOutroAura(ent);
+	}
+}
+
+void Cave::Map::puppeteerAdvanceAurasForOwner(const int& owner) {
+	using P = Cave::Entity::Puppeteer;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (!P::hasAura(ent)) continue;
+		if (ent.puppeteerOwner != owner && !(i == owner && getEntityType(i) == Cave::Entity::Type::Puppeteer))
+			continue;
+		P::advanceAura(ent);
+	}
+}
+
+void Cave::Map::updatePuppeteerPossessed(const int& index) {
+	using P = Cave::Entity::Puppeteer;
+	if (handleEnemyDeath(index)) return;
+	if (!inBounds(index)) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	const int owner = ent.puppeteerOwner;
+	if (!inBounds(owner) || getEntityType(owner) != Cave::Entity::Type::Puppeteer) {
+		if (P::hasAura(ent) && P::auraPhase(ent.puppeteerAura) != P::PHASE_OUTRO)
+			P::startOutroAura(ent);
+		if (P::hasAura(ent))
+			P::advanceAura(ent);
+		updateEntityAnimation(index);
+		return;
+	}
+
+	if (!P::isHunting(ent)) {
+		updateEntityAnimation(index);
+		return;
+	}
+
+	updateEntityAnimation(index);
+	if (getEntityTransitioning(index)) return;
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
+
+	const int prey = nearestJimIndex(index);
+	if (prey == OUT_OF_BOUNDS_INDEX) return;
+
+	// Patrol only walks horizontally — chase Jim on X only (half-speed slide + 2x sheet).
+	if (getEntityType(index) == Cave::Entity::Type::Patrol) {
+		using Pat = Cave::Entity::Patrol;
+		updateEntityAnimation(index);
+
+		Cave::Entity::Direction facing = getEntityDirection(index);
+		if (facing != Cave::Entity::Direction::LEFT
+			&& facing != Cave::Entity::Direction::RIGHT) {
+			facing = Utils::randomInteger(0, 1) == 0
+				? Cave::Entity::Direction::LEFT : Cave::Entity::Direction::RIGHT;
+		}
+
+		const int below = getIndex(index, Cave::Entity::Direction::DOWN);
+		const bool airborne = getEntityFalling(index) || caveEntities[index].fallPending
+			|| caveEntities[index].airborne;
+		const bool hole = isOpenForFall(below);
+		if (airborne || hole) {
+			setEntityDirection(index, facing);
+			caveEntities[index].setAnimationReverse(facing == Cave::Entity::Direction::LEFT);
+			caveEntities[index].setAnimationFrame(Pat::FALL_HOLD_FRAME);
+			if (getEntityTransitioning(index)) return;
+			constexpr Cave::Entity::Direction gravity = Cave::Entity::Direction::DOWN;
+			const int ahead = getIndex(index, gravity);
+			handleEntityFalling(index, ahead, gravity)
+				|| tryJimlinBlockTransport(ahead)
+				|| handleEntityLanding(index, ahead)
+				|| handleEntitySlip(index, ahead, gravity);
+			int cell = index;
+			if (getEntityType(cell) != Cave::Entity::Type::Patrol) {
+				const int down = getIndex(index, Cave::Entity::Direction::DOWN);
+				if (inBounds(down) && getEntityType(down) == Cave::Entity::Type::Patrol)
+					cell = down;
+				else
+					return;
+			}
+			setEntityDirection(cell, facing);
+			caveEntities[cell].setAnimationReverse(facing == Cave::Entity::Direction::LEFT);
+			caveEntities[cell].setAnimationFrame(Pat::FALL_HOLD_FRAME);
+			setEntityMoving(cell, false);
+			return;
+		}
+
+		setEntityFalling(index, false);
+		caveEntities[index].fallPending = false;
+		caveEntities[index].airborne = false;
+
+		const int ex = index % width;
+		const int jx = prey % width;
+		auto tryHoriz = [&](Cave::Entity::Direction d) {
+			setEntityDirection(index, d);
+			caveEntities[index].setAnimationReverse(d == Cave::Entity::Direction::LEFT);
+			return tryMoveEnemy(index, Cave::Entity::Trait::Empty, d, Pat::SLIDE_INC);
+		};
+		if (ex > jx && tryHoriz(Cave::Entity::Direction::LEFT)) return;
+		if (ex < jx && tryHoriz(Cave::Entity::Direction::RIGHT)) return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	auto greedyToward = [&](auto&& tryStep) {
+		const int ex = index % width, ey = index / width;
+		const int jx = prey % width, jy = prey / width;
+		if (ex > jx && tryStep(Cave::Entity::Direction::LEFT)) return true;
+		if (ex < jx && tryStep(Cave::Entity::Direction::RIGHT)) return true;
+		if (ey > jy && tryStep(Cave::Entity::Direction::UP)) return true;
+		if (ey < jy && tryStep(Cave::Entity::Direction::DOWN)) return true;
+		return false;
+	};
+
+	Cave::Entity::Direction dir = findPathToJim(index);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+		return;
+	greedyToward([&](Cave::Entity::Direction d) {
+		return tryMoveEnemy(index, Cave::Entity::Trait::Empty, d);
+	});
+}
+
+void Cave::Map::updatePuppeteer(const int& index) {
+	using P = Cave::Entity::Puppeteer;
+	int& mode = caveEntities[index].spawnCredit;
+	int& timer = caveEntities[index].extra;
+
+	if (mode == P::MODE_OUTRO) {
+		if (handleEnemyDeath(index)) {
+			puppeteerEndPossess(index);
+			return;
+		}
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		puppeteerAdvanceAurasForOwner(index);
+		bool anyAura = P::hasAura(caveEntities[static_cast<size_t>(index)]);
+		if (!anyAura) {
+			for (int i = 0; i < width * height && !anyAura; ++i) {
+				const Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+				if (P::hasAura(ent) && ent.puppeteerOwner == index)
+					anyAura = true;
+			}
+		}
+		if (!anyAura) {
+			mode = P::MODE_WANDER;
+			timer = 0;
+		}
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (mode == P::MODE_POSSESS) {
+		if (editorIdle()) return;
+		if (handleEnemyDeath(index)) {
+			puppeteerEndPossess(index);
+			return;
+		}
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		puppeteerAdvanceAurasForOwner(index);
+		if (timer < P::POSSESS_TICKS)
+			timer++;
+		if (timer >= P::POSSESS_TICKS) {
+			mode = P::MODE_OUTRO;
+			puppeteerEndPossess(index);
+			setEntityMoving(index, false);
+			return;
+		}
+		setEntityMoving(index, false);
+		return;
+	}
+
+	// MODE_WANDER — Cave Gull wall-follow for WANDER_TICKS, then possess.
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+	updateEntityAnimation(index);
+	if (timer < P::WANDER_TICKS)
+		timer++;
+	if (timer >= P::WANDER_TICKS) {
+		mode = P::MODE_POSSESS;
+		timer = 0;
+		puppeteerBeginPossess(index);
+		setEntityMoving(index, false);
+		return;
+	}
+	if (getEntityTransitioning(index)) return;
+	tryWallFollowEmpty(index, true);
 }
 
 void Cave::Map::updateAgent(const int& index) {
@@ -2898,6 +3419,1955 @@ void Cave::Map::updateJelly(const int& index) {
 	wanderTowardRandomEmpty(index, Cave::Entity::Jelly::HOLD_TICKS);
 }
 
+int Cave::Map::pickZohalAboveJimGoal(const int& from) {
+	using Z = Cave::Entity::Zohal;
+	const int jim = nearestJimIndex(from);
+	if (!inBounds(from) || !inBounds(jim)) return OUT_OF_BOUNDS_INDEX;
+	const int jy = jim / width;
+	if (jy < Z::MIN_ABOVE) return OUT_OF_BOUNDS_INDEX;
+	// Preferred perch: same column, MIN_ABOVE tiles above Jim (closest valid).
+	return jim - Z::MIN_ABOVE * width;
+}
+
+bool Cave::Map::tryZohalLayBoulder(const int& index) {
+	using Z = Cave::Entity::Zohal;
+	using B = Cave::Entity::Boulder;
+	if (getEntityType(index) != Cave::Entity::Type::Zohal) return false;
+	if (getEntityTransitioning(index)) return false;
+
+	const int jim = nearestJimIndex(index);
+	if (!inBounds(jim)) return false;
+	if ((index % width) != (jim % width)) return false;
+	// Any height at least MIN_ABOVE tiles above Jim (same column).
+	if ((jim / width) - (index / width) < Z::MIN_ABOVE) return false;
+
+	const int down = getIndex(index, Cave::Entity::Direction::DOWN);
+	if (!inBounds(down)) return false;
+	if (!hasTrait(Cave::Entity::Trait::Empty, down)) return false;
+	if (getEntityTransitioning(down)) return false;
+
+	// Genom/Macow-style lay: boulder into-slides below; Zohal keeps an away
+	// layer so the rock slides out from inside and stays under the body.
+	Cave::Entity::Boulder boulder;
+	Cave::Entity::Animation boulderAnim = boulder.getAnimation();
+	Cave::Entity::Animation spaceAnim = Cave::Entity::Space().getAnimation();
+	setEntity(down, std::move(boulder));
+	B::startZohalReleaseWave(
+		caveEntities[static_cast<size_t>(down)],
+		static_cast<int>(globalCounter));
+	caveEntities[static_cast<size_t>(down)].applyIntoTransition(
+		Cave::Entity::Direction::DOWN, spaceAnim);
+	caveEntities[static_cast<size_t>(index)].applyAwayTransition(
+		Cave::Entity::Direction::DOWN, boulderAnim);
+	m_game->soundManager.play(Sound::Effect::Drop);
+	return true;
+}
+
+void Cave::Map::updateZohal(const int& index) {
+	using Z = Cave::Entity::Zohal;
+	if (handleEnemyBasicUpdate(index)) return;
+
+	int& cd = caveEntities[static_cast<size_t>(index)].dutyTicks;
+	if (cd > 0) --cd;
+
+	const int jim = nearestJimIndex(index);
+	if (!inBounds(jim)) {
+		wanderTowardRandomEmpty(index, Z::HOLD_TICKS);
+		return;
+	}
+
+	const int above = (jim / width) - (index / width);
+	const bool sameCol = (index % width) == (jim % width);
+	// Already high enough above Jim — hold and lay; don't drop closer.
+	if (sameCol && above >= Z::MIN_ABOVE) {
+		if (cd <= 0 && tryZohalLayBoulder(index))
+			cd = Z::LAY_COOLDOWN;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	const int goal = pickZohalAboveJimGoal(index);
+	if (!inBounds(goal)) {
+		// Jim too high for a perch — idle wander.
+		wanderTowardRandomEmpty(index, Z::HOLD_TICKS);
+		return;
+	}
+
+	caveEntities[static_cast<size_t>(index)].targetIndex = goal;
+
+	if (index == goal) {
+		if (cd <= 0 && tryZohalLayBoulder(index))
+			cd = Z::LAY_COOLDOWN;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	// Pathfind to the preferred perch (MIN_ABOVE above Jim). Prefer empty
+	// corridors; if blocked by bodies, still plan through them so Zohal keeps
+	// committing toward the spot instead of jelly-wandering.
+	Cave::Entity::Direction dir = findPathThroughEmpty(index, goal, false);
+	if (dir == Cave::Entity::Direction::NO_DIRECTION)
+		dir = findPathThroughEmpty(index, goal, true);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION
+		&& tryMoveHiveAdultStep(index, dir))
+		return;
+
+	// Greedy last resort toward the perch.
+	const int gx = goal % width;
+	const int gy = goal / width;
+	const int ex = index % width;
+	const int ey = index / width;
+	if (ex > gx && tryMoveHiveAdultStep(index, Cave::Entity::Direction::LEFT)) return;
+	if (ex < gx && tryMoveHiveAdultStep(index, Cave::Entity::Direction::RIGHT)) return;
+	if (ey > gy && tryMoveHiveAdultStep(index, Cave::Entity::Direction::UP)) return;
+	if (ey < gy && tryMoveHiveAdultStep(index, Cave::Entity::Direction::DOWN)) return;
+	setEntityMoving(index, false);
+}
+
+int Cave::Map::pickMesmerTeleportDest(const int& from) const {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (from < 0 || from >= cellCount) return OUT_OF_BOUNDS_INDEX;
+
+	const int jim = nearestJimIndex(from);
+	const bool jimOk = inBounds(jim);
+	const bool jimMoving = jimOk
+		&& (getEntityMoving(jim) || getEntityTransitioning(jim));
+	const Cave::Entity::Direction jimDir = jimOk
+		? getEntityDirection(jim)
+		: Cave::Entity::Direction::NO_DIRECTION;
+
+	const int fx = from % width;
+	const int fy = from / width;
+	const int jx = jimOk ? jim % width : 0;
+	const int jy = jimOk ? jim / width : 0;
+	const int fromDist = jimOk
+		? (std::abs(fx - jx) + std::abs(fy - jy))
+		: 0;
+
+	auto isTeleportTile = [this](int cell) {
+		const Cave::Entity::Type t = getEntityType(cell);
+		return t == Cave::Entity::Type::Space || t == Cave::Entity::Type::Water;
+	};
+
+	auto aheadOfJim = [&](int cell) {
+		if (!jimMoving || jimDir == Cave::Entity::Direction::NO_DIRECTION)
+			return false;
+		const int cx = cell % width;
+		const int cy = cell / width;
+		switch (jimDir) {
+		case Cave::Entity::Direction::LEFT:  return cx < jx;
+		case Cave::Entity::Direction::RIGHT: return cx > jx;
+		case Cave::Entity::Direction::UP:    return cy < jy;
+		case Cave::Entity::Direction::DOWN:  return cy > jy;
+		default: return false;
+		}
+	};
+
+	auto cellAlongJim = [&](int steps) {
+		if (!jimOk || jimDir == Cave::Entity::Direction::NO_DIRECTION)
+			return OUT_OF_BOUNDS_INDEX;
+		int cell = jim;
+		for (int s = 0; s < steps; ++s) {
+			cell = getIndex(cell, jimDir);
+			if (cell == OUT_OF_BOUNDS_INDEX) return OUT_OF_BOUNDS_INDEX;
+		}
+		return cell;
+	};
+
+	auto canLand = [&](int cell) {
+		return inBounds(cell) && cell != from && cell != jim
+			&& isTeleportTile(cell) && !getEntityTransitioning(cell);
+	};
+
+	// When Jim is moving: prefer 5 tiles straight ahead, then nearby on that ray.
+	if (jimMoving && jimDir != Cave::Entity::Direction::NO_DIRECTION) {
+		std::vector<int> frontFive;
+		std::vector<int> frontAlt;
+		frontFive.reserve(1);
+		frontAlt.reserve(4);
+		for (int steps : { 5, 4, 6, 3, 2 }) {
+			const int cell = cellAlongJim(steps);
+			if (!canLand(cell)) continue;
+			if (steps == 5) frontFive.push_back(cell);
+			else frontAlt.push_back(cell);
+		}
+		if (!frontFive.empty())
+			return frontFive[0];
+		if (!frontAlt.empty())
+			return frontAlt[static_cast<size_t>(
+				Utils::randomInteger(0, static_cast<int>(frontAlt.size()) - 1))];
+	}
+
+	// Fallback: adjacent, near, closer/ahead, any (never onto Jim).
+	std::vector<int> adjacent;
+	std::vector<int> near;
+	std::vector<int> preferred;
+	std::vector<int> closer;
+	std::vector<int> ahead;
+	std::vector<int> any;
+	adjacent.reserve(8);
+	near.reserve(32);
+	preferred.reserve(64);
+	closer.reserve(64);
+	ahead.reserve(64);
+	any.reserve(64);
+
+	for (int i = 0; i < cellCount; ++i) {
+		if (!canLand(i)) continue;
+
+		const int cx = i % width;
+		const int cy = i / width;
+		const int manh = jimOk ? (std::abs(cx - jx) + std::abs(cy - jy)) : 0;
+		const int cheb = jimOk
+			? std::max(std::abs(cx - jx), std::abs(cy - jy))
+			: 0;
+		const bool isAhead = jimOk && aheadOfJim(i);
+		const bool isCloser = jimOk && manh < fromDist;
+
+		if (jimOk && manh == 1) adjacent.push_back(i);
+		else if (jimOk && cheb <= 2) near.push_back(i);
+		else if (isCloser && isAhead) preferred.push_back(i);
+		else if (isAhead) ahead.push_back(i);
+		else if (isCloser) closer.push_back(i);
+		else any.push_back(i);
+	}
+
+	const std::vector<int>* pool = nullptr;
+	if (!adjacent.empty()) pool = &adjacent;
+	else if (!near.empty()) pool = &near;
+	else if (!preferred.empty()) pool = &preferred;
+	else if (jimMoving && !ahead.empty()) pool = &ahead;
+	else if (!closer.empty()) pool = &closer;
+	else if (!any.empty()) pool = &any;
+	if (!pool || pool->empty()) return OUT_OF_BOUNDS_INDEX;
+	return (*pool)[static_cast<size_t>(Utils::randomInteger(0, static_cast<int>(pool->size()) - 1))];
+}
+
+bool Cave::Map::warpMesmer(const int& index, const int& dest) {
+	using M = Cave::Entity::Mesmer;
+	if (!inBounds(index) || !inBounds(dest) || dest == index) return false;
+	if (getEntityTransitioning(index) || getEntityTransitioning(dest)) return false;
+	const Cave::Entity::Type destType = getEntityType(dest);
+	if (destType != Cave::Entity::Type::Space && destType != Cave::Entity::Type::Water)
+		return false;
+	// Never overwrite the player / Jimlins.
+	if (Cave::Entity::isHuntTarget(destType)) return false;
+
+	coverPassableGate(dest);
+	Cave::Entity::Base mover = std::move(caveEntities[static_cast<size_t>(index)]);
+	if (!restoreCoveredPassable(index)) {
+		caveEntities[static_cast<size_t>(index)] = Cave::Entity::Space();
+	}
+	caveEntities[static_cast<size_t>(dest)] = std::move(mover);
+	M::setMode(caveEntities[static_cast<size_t>(dest)], M::MODE_TELEPORT_IN);
+	caveEntities[static_cast<size_t>(dest)].targetIndex = OUT_OF_BOUNDS_INDEX;
+	caveEntities[static_cast<size_t>(dest)].extra = 0;
+	caveEntities[static_cast<size_t>(dest)].setAnimation(M::teleportAnimation(true));
+	setEntityMoving(dest, false);
+	m_game->soundManager.play(Sound::Effect::Haze);
+	return true;
+}
+
+void Cave::Map::updateMesmer(const int& index) {
+	using M = Cave::Entity::Mesmer;
+	if (editorIdle()) {
+		updateEntityAnimation(index);
+		return;
+	}
+
+	const int mode = M::mode(caveEntities[static_cast<size_t>(index)]);
+
+	if (mode == M::MODE_TELEPORT_OUT) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
+			const int dest = caveEntities[static_cast<size_t>(index)].targetIndex;
+			if (!warpMesmer(index, dest)) {
+				M::setMode(caveEntities[static_cast<size_t>(index)], M::MODE_WANDER);
+				caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+				caveEntities[static_cast<size_t>(index)].extra = 0;
+				M::setCooldown(caveEntities[static_cast<size_t>(index)], M::TELEPORT_COOLDOWN);
+				setEntityAnimation(index, M::idleAnimation());
+			}
+		}
+		return;
+	}
+
+	if (mode == M::MODE_TELEPORT_IN) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
+			M::setMode(caveEntities[static_cast<size_t>(index)], M::MODE_WANDER);
+			caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+			caveEntities[static_cast<size_t>(index)].extra = 0;
+			M::setCooldown(caveEntities[static_cast<size_t>(index)], M::TELEPORT_COOLDOWN);
+			setEntityAnimation(index, M::idleAnimation());
+		}
+		return;
+	}
+
+	if (handleEnemyBasicUpdate(index)) return;
+
+	int& cooldown = caveEntities[static_cast<size_t>(index)].dutyTicks;
+	if (cooldown > 0) {
+		--cooldown;
+	}
+	else {
+		const int dest = pickMesmerTeleportDest(index);
+		if (inBounds(dest) && dest != index) {
+			caveEntities[static_cast<size_t>(index)].targetIndex = dest;
+			caveEntities[static_cast<size_t>(index)].extra = 0;
+			M::setMode(caveEntities[static_cast<size_t>(index)], M::MODE_TELEPORT_OUT);
+			setEntityAnimation(index, M::teleportAnimation(false));
+			setEntityMoving(index, false);
+			m_game->soundManager.play(Sound::Effect::Haze);
+			return;
+		}
+		M::setCooldown(caveEntities[static_cast<size_t>(index)], M::TELEPORT_COOLDOWN);
+	}
+
+	// Chase Jim when a clear Empty path exists; otherwise jelly-wander.
+	const Cave::Entity::Direction chase = findPathToJim(index);
+	if (chase != Cave::Entity::Direction::NO_DIRECTION) {
+		caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+		caveEntities[static_cast<size_t>(index)].extra = 0;
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, chase))
+			return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	wanderTowardRandomEmpty(index, M::HOLD_TICKS);
+}
+
+void Cave::Map::funnelBecomeCrazed(const int& index) {
+	using F = Cave::Entity::Funnel;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Funnel) return;
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	F::setMode(ent, F::MODE_BECOME_CRAZED);
+	ent.targetIndex = OUT_OF_BOUNDS_INDEX;
+	ent.extra = 0;
+	setEntityAnimation(index, F::becomeCrazedAnimation());
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::funnelFinishBecomeCrazed(const int& index) {
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Funnel) return;
+	const Cave::Entity::Direction dir = getEntityDirection(index);
+	setEntity(index, Cave::Entity::FunnelCrazed());
+	setEntityDirection(index, dir);
+	Cave::Entity::FunnelCrazed::setMode(caveEntities[static_cast<size_t>(index)],
+		Cave::Entity::FunnelCrazed::MODE_CHASE);
+	caveEntities[static_cast<size_t>(index)].dutyTicks = Cave::Entity::FunnelCrazed::CRAZE_TICKS;
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::funnelCrazedBecomeNormal(const int& index) {
+	using C = Cave::Entity::FunnelCrazed;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::FunnelCrazed) return;
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	C::setMode(ent, C::MODE_BECOME_NORMAL);
+	ent.dutyTicks = 0;
+	setEntityAnimation(index, C::becomeNormalAnimation());
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::funnelFinishBecomeNormal(const int& index) {
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::FunnelCrazed) return;
+	const Cave::Entity::Direction dir = getEntityDirection(index);
+	setEntity(index, Cave::Entity::Funnel());
+	setEntityDirection(index, dir);
+	Cave::Entity::Funnel::setSoulsCollected(caveEntities[static_cast<size_t>(index)], 0);
+	Cave::Entity::Funnel::setMode(caveEntities[static_cast<size_t>(index)], Cave::Entity::Funnel::MODE_WANDER);
+	caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+	caveEntities[static_cast<size_t>(index)].extra = 0;
+	setEntityMoving(index, false);
+}
+
+bool Cave::Map::funnelTrySuckSoul(const int& index) {
+	using F = Cave::Entity::Funnel;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Funnel) return false;
+	Cave::Entity::Base& funnel = caveEntities[static_cast<size_t>(index)];
+
+	if (F::mode(funnel) == F::MODE_ABSORB) {
+		if (getEntityTransitioning(index)) {
+			setEntityMoving(index, false);
+			return true;
+		}
+		F::setMode(funnel, F::MODE_WANDER);
+		funnel.targetIndex = OUT_OF_BOUNDS_INDEX;
+		const int souls = F::soulsCollected(funnel) + 1;
+		F::setSoulsCollected(funnel, souls);
+		if (souls >= F::SOULS_TO_CRAZE) {
+			funnelBecomeCrazed(index);
+			return true;
+		}
+		setEntityMoving(index, false);
+		return true;
+	}
+
+	if (getEntityTransitioning(index)) return true;
+
+	// Souls pathfind in; Funnel only absorbs in place when a formed Soul is adjacent.
+	// (Walking onto Souls while wandering is handled by funnelTryWanderStep.)
+	const int fx = index % width;
+	const int fy = index / width;
+	int best = OUT_OF_BOUNDS_INDEX;
+	for (Cave::Entity::Direction d : Cave::Entity::ALL_DIRECTIONS) {
+		const int cell = getIndex(index, d);
+		if (!inBounds(cell)) continue;
+		if (getEntityType(cell) != Cave::Entity::Type::Soul) continue;
+		if (Cave::Entity::Soul::isForming(caveEntities[static_cast<size_t>(cell)])) continue;
+		if (getEntityTransitioning(cell)) {
+			setEntityMoving(index, false);
+			return true;
+		}
+		best = cell;
+		break;
+	}
+	if (!inBounds(best)) return false;
+
+	Cave::Entity::Direction dir = Cave::Entity::Direction::NO_DIRECTION;
+	const int sx = best % width;
+	const int sy = best / width;
+	if (sx < fx) dir = Cave::Entity::Direction::RIGHT;
+	else if (sx > fx) dir = Cave::Entity::Direction::LEFT;
+	else if (sy < fy) dir = Cave::Entity::Direction::DOWN;
+	else if (sy > fy) dir = Cave::Entity::Direction::UP;
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
+
+	Cave::Entity::Animation soulAnim = caveEntities[static_cast<size_t>(best)].getAnimation();
+	setEntity(best, Cave::Entity::Space());
+	caveEntities[static_cast<size_t>(best)].applyAwayTransition(dir, soulAnim);
+	funnel.applyIntoTransition(dir, soulAnim);
+	F::setMode(funnel, F::MODE_ABSORB);
+	funnel.targetIndex = best;
+	setEntityMoving(index, false);
+	return true;
+}
+
+Cave::Entity::Direction Cave::Map::findPathThroughEmptyAllowingSouls(const int& index, const int& goal) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (index < 0 || index >= cellCount || goal < 0 || goal >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == goal)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	auto canPlanThrough = [this, goal](int cell) {
+		if (cell == goal) return true;
+		if (isMonsterWalkable(cell)) return true;
+		if (getEntityType(cell) == Cave::Entity::Type::Soul
+			&& !Cave::Entity::Soul::isForming(caveEntities[static_cast<size_t>(cell)])
+			&& !getEntityTransitioning(cell))
+			return true;
+		return false;
+	};
+
+	if (canPlanThrough(goal)) {
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			if (getIndex(index, step) == goal)
+				return step;
+		}
+	}
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, step);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? step
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (next == goal)
+				return first;
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+bool Cave::Map::funnelTryWanderStep(const int& index, const Cave::Entity::Direction& dir) {
+	using F = Cave::Entity::Funnel;
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
+	const int dest = getIndex(index, dir);
+	if (!inBounds(dest)) return false;
+
+	if (getEntityType(dest) == Cave::Entity::Type::Soul
+		&& !Cave::Entity::Soul::isForming(caveEntities[static_cast<size_t>(dest)])) {
+		if (getEntityTransitioning(dest) || getEntityTransitioning(index)) return false;
+
+		Cave::Entity::Animation soulAnim = caveEntities[static_cast<size_t>(dest)].getAnimation();
+		// Clear the Soul so the Funnel can walk onto the cell (through the Soul).
+		setEntity(dest, Cave::Entity::Space());
+		if (!moveEntity(index, dir))
+			return false;
+
+		Cave::Entity::Base& funnel = caveEntities[static_cast<size_t>(dest)];
+		if (funnel.getType() != Cave::Entity::Type::Funnel) return true;
+		funnel.applyIntoTransition(dir, soulAnim);
+		F::setMode(funnel, F::MODE_ABSORB);
+		funnel.targetIndex = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(dest, false);
+		return true;
+	}
+
+	return tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir);
+}
+
+void Cave::Map::funnelWanderTowardRandomEmpty(const int& index) {
+	using F = Cave::Entity::Funnel;
+	int& goal = caveEntities[index].targetIndex;
+	int& hold = caveEntities[index].extra;
+
+	if (hold > 0) {
+		hold--;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (index == goal) {
+		hold = F::HOLD_TICKS;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (inBounds(goal) && !isMonsterWalkable(goal)) {
+		hold = F::HOLD_TICKS;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (!inBounds(goal)) {
+		goal = pickRandomEmptySpace(index);
+		if (!inBounds(goal)) {
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	const Cave::Entity::Direction dir = findPathThroughEmptyAllowingSouls(index, goal);
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) {
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (funnelTryWanderStep(index, dir))
+		return;
+	setEntityMoving(index, false);
+}
+
+bool Cave::Map::funnelHasIncomingSoul(const int& index) const {
+	using F = Cave::Entity::Funnel;
+	using S = Cave::Entity::Soul;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Funnel)
+		return false;
+	const int funnelMode = F::mode(caveEntities[static_cast<size_t>(index)]);
+	if (funnelMode == F::MODE_ABSORB || funnelMode == F::MODE_BECOME_CRAZED)
+		return true;
+
+	const int fx = index % width;
+	const int fy = index / width;
+	for (int dy = -F::SUCK_RADIUS; dy <= F::SUCK_RADIUS; ++dy) {
+		for (int dx = -F::SUCK_RADIUS; dx <= F::SUCK_RADIUS; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int x = fx + dx;
+			const int y = fy + dy;
+			if (x < 0 || y < 0 || x >= width || y >= height) continue;
+			const int soulCell = y * width + x;
+			if (getEntityType(soulCell) != Cave::Entity::Type::Soul) continue;
+			const Cave::Entity::Base& soul = caveEntities[static_cast<size_t>(soulCell)];
+			if (S::isForming(soul)) continue;
+
+			// Mirror Soul AI: nearest available Funnel in that Soul's 11x11.
+			int bestFunnel = OUT_OF_BOUNDS_INDEX;
+			int bestDist = 0x7fffffff;
+			const int sx = soulCell % width;
+			const int sy = soulCell / width;
+			for (int sdy = -F::SUCK_RADIUS; sdy <= F::SUCK_RADIUS; ++sdy) {
+				for (int sdx = -F::SUCK_RADIUS; sdx <= F::SUCK_RADIUS; ++sdx) {
+					if (sdx == 0 && sdy == 0) continue;
+					const int tx = sx + sdx;
+					const int ty = sy + sdy;
+					if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
+					const int cell = ty * width + tx;
+					if (getEntityType(cell) != Cave::Entity::Type::Funnel) continue;
+					const int m = F::mode(caveEntities[static_cast<size_t>(cell)]);
+					if (m == F::MODE_ABSORB || m == F::MODE_BECOME_CRAZED)
+						continue;
+					const int adx = sdx < 0 ? -sdx : sdx;
+					const int ady = sdy < 0 ? -sdy : sdy;
+					const int dist = adx > ady ? adx : ady;
+					if (dist < bestDist) {
+						bestDist = dist;
+						bestFunnel = cell;
+					}
+				}
+			}
+			if (bestFunnel == index)
+				return true;
+		}
+	}
+	return false;
+}
+
+void Cave::Map::updateFunnel(const int& index) {
+	using F = Cave::Entity::Funnel;
+	if (getEntityType(index) != Cave::Entity::Type::Funnel) return;
+	if (handleEnemyBasicUpdate(index)) return;
+
+	if (F::mode(caveEntities[static_cast<size_t>(index)]) == F::MODE_BECOME_CRAZED) {
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted())
+			funnelFinishBecomeCrazed(index);
+		else
+			setEntityMoving(index, false);
+		return;
+	}
+
+	if (funnelTrySuckSoul(index)) return;
+	if (getEntityType(index) != Cave::Entity::Type::Funnel) return;
+	// Hold still while a Soul in range is pathing in to be absorbed.
+	if (funnelHasIncomingSoul(index)) {
+		setEntityMoving(index, false);
+		return;
+	}
+	// Wander only — never seeks Souls; may path through / step onto them.
+	funnelWanderTowardRandomEmpty(index);
+}
+
+void Cave::Map::updateFunnelCrazed(const int& index) {
+	using C = Cave::Entity::FunnelCrazed;
+	if (getEntityType(index) != Cave::Entity::Type::FunnelCrazed) return;
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+
+	// Unkillable vs hazards/explosions. Contact still kills Jim / Jimlins (we absorb the blast).
+	{
+		bool touchPrey = isAdjacentToJimlin(index);
+		if (!touchPrey) {
+			for (Cave::Entity::Direction d : Cave::Entity::ALL_DIRECTIONS) {
+				const int n = getIndex(index, d);
+				if (!inBounds(n)) continue;
+				if (Cave::Entity::isHuntTarget(getEntityType(n))) {
+					touchPrey = true;
+					break;
+				}
+			}
+		}
+		if (touchPrey) {
+			createExplosion(index);
+			if (getEntityType(index) != Cave::Entity::Type::FunnelCrazed) return;
+		}
+	}
+
+	if (C::mode(caveEntities[static_cast<size_t>(index)]) == C::MODE_BECOME_NORMAL) {
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted())
+			funnelFinishBecomeNormal(index);
+		else
+			setEntityMoving(index, false);
+		return;
+	}
+
+	if (getEntityTransitioning(index)) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	if (ent.dutyTicks > 0)
+		--ent.dutyTicks;
+	if (ent.dutyTicks <= 0) {
+		funnelCrazedBecomeNormal(index);
+		return;
+	}
+
+	// Chase Jim only through Empty — never clear or step onto Souls while crazed.
+	const Cave::Entity::Direction dir = findPathToJim(index);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+		return;
+	const int prey = nearestJimIndex(index);
+	if (inBounds(prey)) {
+		const int ex = index % width, ey = index / width;
+		const int jx = prey % width, jy = prey / width;
+		if (ex > jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::LEFT)) return;
+		if (ex < jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::RIGHT)) return;
+		if (ey > jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::UP)) return;
+		if (ey < jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::DOWN)) return;
+	}
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::updateSoul(const int& index) {
+	using S = Cave::Entity::Soul;
+	if (getEntityType(index) != Cave::Entity::Type::Soul) return;
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+
+	if (S::isForming(caveEntities[static_cast<size_t>(index)])) {
+		if (getEntityTransitioning(index)) return;
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
+			caveEntities[static_cast<size_t>(index)].spawnCredit = S::MODE_IDLE;
+			setEntityAnimation(index, S::idleAnimation());
+		}
+		else {
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	// Soft hazards only — never explode Jim / Jimlins on contact.
+	if (isAdjacentTo(index, Cave::Entity::Type::Landmine)
+		|| isAdjacentTo(index, Cave::Entity::Type::Lava)
+		|| isAdjacentTo(index, Cave::Entity::Type::Amoeba)) {
+		createExplosion(index);
+		return;
+	}
+
+	if (getEntityTransitioning(index)) return;
+
+	const int birth = caveEntities[static_cast<size_t>(index)].homeIndex;
+	const int from = index;
+
+	// Pathfind toward the nearest non-crazed Funnel in an 11x11 (Chebyshev r=5).
+	int funnelGoal = OUT_OF_BOUNDS_INDEX;
+	{
+		using F = Cave::Entity::Funnel;
+		const int sx = index % width;
+		const int sy = index / width;
+		int bestDist = 0x7fffffff;
+		for (int dy = -F::SUCK_RADIUS; dy <= F::SUCK_RADIUS; ++dy) {
+			for (int dx = -F::SUCK_RADIUS; dx <= F::SUCK_RADIUS; ++dx) {
+				if (dx == 0 && dy == 0) continue;
+				const int x = sx + dx;
+				const int y = sy + dy;
+				if (x < 0 || y < 0 || x >= width || y >= height) continue;
+				const int cell = y * width + x;
+				if (getEntityType(cell) != Cave::Entity::Type::Funnel) continue;
+				{
+					const int m = Cave::Entity::Funnel::mode(
+						caveEntities[static_cast<size_t>(cell)]);
+					if (m == Cave::Entity::Funnel::MODE_ABSORB
+						|| m == Cave::Entity::Funnel::MODE_BECOME_CRAZED)
+						continue;
+				}
+				const int adx = dx < 0 ? -dx : dx;
+				const int ady = dy < 0 ? -dy : dy;
+				const int dist = adx > ady ? adx : ady;
+				if (dist < bestDist) {
+					bestDist = dist;
+					funnelGoal = cell;
+				}
+			}
+		}
+	}
+
+	if (inBounds(funnelGoal)) {
+		const Cave::Entity::Direction step = findPathThroughEmpty(index, funnelGoal, false);
+		if (step != Cave::Entity::Direction::NO_DIRECTION)
+			tryMoveEnemy(index, Cave::Entity::Trait::Empty, step);
+		else
+			setEntityMoving(index, false);
+	}
+	else {
+		// Stuck on the birth cell with no Empty exit: keep waiting — do not clear elixir.
+		wanderTowardRandomEmpty(index, S::HOLD_TICKS);
+	}
+
+	// Only after a real step off the birth cell: restore surface elixir there.
+	if (birth == from && getEntityType(from) != Cave::Entity::Type::Soul) {
+		if (getEntityType(from) == Cave::Entity::Type::Space)
+			setEntity(from, Cave::Entity::Elixir());
+		for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+			const int n = getIndex(from, dir);
+			if (!inBounds(n) || getEntityType(n) != Cave::Entity::Type::Soul) continue;
+			if (caveEntities[static_cast<size_t>(n)].homeIndex != birth) continue;
+			caveEntities[static_cast<size_t>(n)].homeIndex = -1;
+			break;
+		}
+	}
+}
+
+void Cave::Map::updateElixirSoulSpawns() {
+	using S = Cave::Entity::Soul;
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
+	const int cellCount = width * height;
+	for (int i = 0; i < cellCount; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::Elixir) continue;
+		if (!isElixirSurface(i)) continue;
+		if (getEntityTransitioning(i)) continue;
+		if (Utils::randomInteger(0, 1000) > S::SPAWN_CHANCE) continue;
+		// Replace the surface strip in place. Solid body is drawn under the form
+		// anim; leaving the birth cell restores surface elixir there.
+		setEntity(i, S(true));
+		caveEntities[static_cast<size_t>(i)].homeIndex = i;
+	}
+}
+
+void Cave::Map::updateSnowStorm(const int& index) {
+	using SS = Cave::Entity::SnowStorm;
+	if (getEntityType(index) != Cave::Entity::Type::SnowStorm) return;
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	int mode = SS::mode(ent);
+
+	if (mode == SS::MODE_STORM) {
+		setEntityMoving(index, false);
+		if (ent.dutyTicks > 0)
+			--ent.dutyTicks;
+		if (ent.dutyTicks <= 0) {
+			SS::setMode(ent, SS::MODE_WANDER);
+			ent.dutyTicks = 0;
+			ent.extra = 0;
+			ent.targetIndex = OUT_OF_BOUNDS_INDEX;
+		}
+		return;
+	}
+
+	if (getEntityTransitioning(index)) return;
+
+	// MODE_WANDER — Jelly roam, then burst after WANDER_TICKS.
+	++ent.dutyTicks;
+	if (ent.dutyTicks >= SS::WANDER_TICKS) {
+		SS::setMode(ent, SS::MODE_STORM);
+		ent.dutyTicks = SS::STORM_TICKS;
+		ent.extra = 0;
+		ent.targetIndex = OUT_OF_BOUNDS_INDEX;
+		ent.moving = false;
+		if (ent.isFullyInTile())
+			ent.clearTransition();
+		spawnSnowStormFreeze(index);
+		setEntityMoving(index, false);
+		return;
+	}
+
+	wanderTowardRandomEmpty(index, Cave::Entity::Jelly::HOLD_TICKS);
+}
+
+bool Cave::Map::sameWaterBody(const int& a, const int& b) const {
+	if (!inBounds(a) || !inBounds(b)) return false;
+	if (!isWaterCell(a) || !isWaterCell(b)) return false;
+	if (a == b) return true;
+
+	const int cellCount = static_cast<int>(caveEntities.size());
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(a)] = gen;
+	m_emptyPathQueue.push_back(a);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, dir);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!isWaterCell(next)) continue;
+			if (next == b) return true;
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return false;
+}
+
+int Cave::Map::pickRandomWaterEmpty(const int& self) const {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (self < 0 || self >= cellCount) return OUT_OF_BOUNDS_INDEX;
+	if (!isWaterCell(self)) return OUT_OF_BOUNDS_INDEX;
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(self)] = gen;
+	m_emptyPathQueue.push_back(self);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, dir);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!isWaterCell(next) || !isMonsterWalkable(next)) continue;
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			m_emptyPathQueue.push_back(next);
+			if (next != self)
+				m_emptyPathHits.push_back(next);
+		}
+	}
+
+	if (m_emptyPathHits.empty()) return OUT_OF_BOUNDS_INDEX;
+	return m_emptyPathHits[static_cast<size_t>(
+		Utils::randomInteger(0, static_cast<int>(m_emptyPathHits.size()) - 1))];
+}
+
+Cave::Entity::Direction Cave::Map::findPathThroughWater(const int& index, const int& goal, bool allowOccupiedPlan) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (index < 0 || index >= cellCount || goal < 0 || goal >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == goal)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	auto canPlanThrough = [this, index, goal, allowOccupiedPlan](int cell) {
+		if (cell == goal) return true;
+		if (!isWaterCell(cell)) return false;
+		if (isLivingRoom(cell) && !isLivingRoom(goal) && !isLivingRoom(index))
+			return false;
+		const Cave::Entity::Type type = getEntityType(cell);
+		if (type == Cave::Entity::Type::Grouper) return false;
+		if (isMonsterWalkable(cell)) return true;
+		if (!allowOccupiedPlan) return false;
+		if (Cave::Entity::isHuntTarget(type) || Cave::Entity::isMonster(type))
+			return true;
+		if (type == Cave::Entity::Type::Fire || type == Cave::Entity::Type::Landmine)
+			return true;
+		return false;
+	};
+
+	auto acceptFirst = [this, index, goal](Cave::Entity::Direction first) {
+		const int stepCell = getIndex(index, first);
+		if (!inBounds(stepCell)) return Cave::Entity::Direction::NO_DIRECTION;
+		if (!isWaterCell(stepCell) && stepCell != goal)
+			return Cave::Entity::Direction::NO_DIRECTION;
+		if (!isMonsterWalkable(stepCell) && stepCell != goal)
+			return Cave::Entity::Direction::NO_DIRECTION;
+		return first;
+	};
+
+	if (canPlanThrough(goal)) {
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			if (getIndex(index, step) != goal) continue;
+			return acceptFirst(step);
+		}
+	}
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, step);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? step
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (next == goal)
+				return acceptFirst(first);
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+void Cave::Map::wanderTowardRandomWaterEmpty(const int& index, int holdTicks) {
+	int& goal = caveEntities[index].targetIndex;
+	int& hold = caveEntities[index].extra;
+
+	if (hold > 0) {
+		hold--;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (index == goal) {
+		hold = holdTicks;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (inBounds(goal) && (!isWaterCell(goal) || !isMonsterWalkable(goal))) {
+		hold = holdTicks;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (!inBounds(goal)) {
+		goal = pickRandomWaterEmpty(index);
+		if (!inBounds(goal)) {
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	const Cave::Entity::Direction dir = findPathThroughWater(index, goal, false);
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) {
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+		return;
+
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::updatePatrol(const int& index) {
+	using P = Cave::Entity::Patrol;
+
+	auto syncFacingAnim = [this](int cell, Cave::Entity::Direction facing) {
+		setEntityDirection(cell, facing);
+		caveEntities[cell].setAnimationReverse(facing == Cave::Entity::Direction::LEFT);
+	};
+
+	auto holdFallPose = [this, &syncFacingAnim](int cell, Cave::Entity::Direction facing) {
+		syncFacingAnim(cell, facing);
+		caveEntities[cell].setAnimationFrame(P::FALL_HOLD_FRAME);
+	};
+
+	auto locatePatrol = [this](int from) {
+		if (getEntityType(from) == Cave::Entity::Type::Patrol) return from;
+		const int down = getIndex(from, Cave::Entity::Direction::DOWN);
+		if (inBounds(down) && getEntityType(down) == Cave::Entity::Type::Patrol)
+			return down;
+		const int left = getIndex(from, Cave::Entity::Direction::LEFT);
+		if (inBounds(left) && getEntityType(left) == Cave::Entity::Type::Patrol)
+			return left;
+		const int right = getIndex(from, Cave::Entity::Direction::RIGHT);
+		if (inBounds(right) && getEntityType(right) == Cave::Entity::Type::Patrol)
+			return right;
+		return OUT_OF_BOUNDS_INDEX;
+	};
+
+	Cave::Entity::Direction facing = getEntityDirection(index);
+	if (facing != Cave::Entity::Direction::LEFT
+		&& facing != Cave::Entity::Direction::RIGHT) {
+		facing = Utils::randomInteger(0, 1) == 0
+			? Cave::Entity::Direction::LEFT : Cave::Entity::Direction::RIGHT;
+	}
+
+	const int below = getIndex(index, Cave::Entity::Direction::DOWN);
+	const bool airborne = getEntityFalling(index) || caveEntities[index].fallPending
+		|| caveEntities[index].airborne;
+	const bool hole = isOpenForFall(below);
+
+	if (airborne || hole) {
+		// Hold frame 7 before any move so the fall slide captures the pose
+		// (skip updateFallableEntity's anim advance, which would step off it).
+		holdFallPose(index, facing);
+		if (editorIdle()) return;
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+
+		constexpr Cave::Entity::Direction gravity = Cave::Entity::Direction::DOWN;
+		const int ahead = getIndex(index, gravity);
+		if (handleEntityFalling(index, ahead, gravity)
+			|| tryJimlinBlockTransport(ahead)
+			|| handleEntityLanding(index, ahead)
+			|| handleEntitySlip(index, ahead, gravity)) {
+			const int cell = locatePatrol(index);
+			if (inBounds(cell)) {
+				holdFallPose(cell, facing);
+				setEntityMoving(cell, false);
+			}
+			return;
+		}
+
+		holdFallPose(index, facing);
+		setEntityMoving(index, false);
+		return;
+	}
+
+	// Clear leftover airborne flags after landing (fall path already returned while aloft).
+	setEntityFalling(index, false);
+	caveEntities[index].fallPending = false;
+	caveEntities[index].airborne = false;
+
+	syncFacingAnim(index, facing);
+	if (handleEnemyBasicUpdate(index)) return;
+	// Walk sheet at 2x tick rate (handleEnemyBasicUpdate already advanced once).
+	updateEntityAnimation(index);
+
+	facing = getEntityDirection(index);
+	if (facing != Cave::Entity::Direction::LEFT
+		&& facing != Cave::Entity::Direction::RIGHT) {
+		facing = Utils::randomInteger(0, 1) == 0
+			? Cave::Entity::Direction::LEFT : Cave::Entity::Direction::RIGHT;
+		syncFacingAnim(index, facing);
+	}
+
+	if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, facing, P::SLIDE_INC))
+		return;
+
+	facing = Cave::Entity::oppositeDirection(facing);
+	syncFacingAnim(index, facing);
+	setEntityMoving(index, false);
+}
+
+Cave::Entity::Direction Cave::Map::quasarLineOfSightDirection(const int& index) const {
+	const int prey = nearestJimIndex(index);
+	if (index == OUT_OF_BOUNDS_INDEX || prey == OUT_OF_BOUNDS_INDEX)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (!Cave::Entity::isHuntTarget(getEntityType(prey)))
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	const int ex = index % width, ey = index / width;
+	const int jx = prey % width, jy = prey / width;
+	if (ex != jx && ey != jy) return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == prey) return Cave::Entity::Direction::NO_DIRECTION;
+
+	Cave::Entity::Direction dir = Cave::Entity::Direction::NO_DIRECTION;
+	if (ey == jy)
+		dir = (ex > jx) ? Cave::Entity::Direction::LEFT : Cave::Entity::Direction::RIGHT;
+	else
+		dir = (ey > jy) ? Cave::Entity::Direction::UP : Cave::Entity::Direction::DOWN;
+
+	int cell = getIndex(index, dir);
+	while (cell != OUT_OF_BOUNDS_INDEX) {
+		if (cell == prey) return dir;
+		if (!(hasTrait(Cave::Entity::Trait::Empty, cell) || isPassableGate(cell)))
+			return Cave::Entity::Direction::NO_DIRECTION;
+		cell = getIndex(cell, dir);
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+bool Cave::Map::quasarBeamCanEnter(const int& cell) const {
+	if (!inBounds(cell)) return false;
+	const Cave::Entity::Type type = getEntityType(cell);
+	if (type == Cave::Entity::Type::Charger || type == Cave::Entity::Type::ChargerBody)
+		return false;
+	if (hasTrait(Cave::Entity::Trait::Empty, cell) || isPassableGate(cell))
+		return true;
+	// Explosions are transient — the beam keeps going through the blast.
+	switch (type) {
+	case Cave::Entity::Type::Explosion:
+	case Cave::Entity::Type::CaveGullExplosion:
+	case Cave::Entity::Type::ChaosExplosion:
+	case Cave::Entity::Type::SingularityExplosion:
+	case Cave::Entity::Type::PyrozoExplosion:
+	case Cave::Entity::Type::PlantExplosion:
+		return true;
+	default:
+		break;
+	}
+	if (Cave::Entity::isMonster(type)
+		|| Cave::Entity::isPlayer(type)
+		|| Cave::Entity::isJimlin(type)
+		|| Cave::Entity::isActiveJimlinShip(type))
+		return true;
+	return false;
+}
+
+void Cave::Map::collectQuasarBeamCells(const int& origin, Cave::Entity::Direction dir,
+	std::vector<int>& out) const {
+	out.clear();
+	if (!inBounds(origin) || dir == Cave::Entity::Direction::NO_DIRECTION) return;
+	int cell = getIndex(origin, dir);
+	while (cell != OUT_OF_BOUNDS_INDEX) {
+		if (!quasarBeamCanEnter(cell)) break;
+		out.push_back(cell);
+		cell = getIndex(cell, dir);
+	}
+}
+
+int Cave::Map::quasarBeamFrame(const Cave::Entity::Base& ent) const {
+	using Q = Cave::Entity::Quasar;
+	if (!Q::isBeamActive(ent)) return Cave::Entity::NO_TEXTURE_INDEX;
+	const int phase = ent.targetIndex;
+	const int t = ent.extra;
+	int local = 0;
+	switch (phase) {
+	case Q::BEAM_HOLD0:
+		local = 0;
+		break;
+	case Q::BEAM_HOLD1:
+		local = 1;
+		break;
+	case Q::BEAM_KILL:
+		local = (t & 1) ? 3 : 2;
+		break;
+	case Q::BEAM_OUT: {
+		// Reverse: frames 3,2,1,0 — one tick per frame (normal anim rate).
+		const int step = t / Q::BEAM_OUT_PER_FRAME;
+		local = 3 - std::clamp(step, 0, 3);
+		break;
+	}
+	default:
+		local = 0;
+		break;
+	}
+	return Q::beamTexture(local);
+}
+
+void Cave::Map::updateQuasarBeamKills() {
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
+	using Q = Cave::Entity::Quasar;
+	std::vector<int> beam;
+	beam.reserve(64);
+	std::vector<int> boom;
+	boom.reserve(32);
+	for (int i = 0; i < width * height; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::Quasar) continue;
+		const Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (!Q::isBeamKilling(ent)) continue;
+		collectQuasarBeamCells(i, getEntityDirection(i), beam);
+		for (int cell : beam) {
+			if (!inBounds(cell) || cell == i) continue;
+			const Cave::Entity::Type type = getEntityType(cell);
+			// Occupied Jimlin/King ships (Jim or Jimlin pilot) are immune.
+			if (Cave::Entity::isActiveJimlinShip(type)) continue;
+			if (!(Cave::Entity::isMonster(type)
+				|| Cave::Entity::isPlayer(type)
+				|| Cave::Entity::isJimlin(type)))
+				continue;
+			if (type == Cave::Entity::Type::Jim && isJimInvincible(cell)) continue;
+			boom.push_back(cell);
+		}
+	}
+	for (int cell : boom) {
+		if (!inBounds(cell)) continue;
+		const Cave::Entity::Type type = getEntityType(cell);
+		if (Cave::Entity::isActiveJimlinShip(type)) continue;
+		if (!(Cave::Entity::isMonster(type)
+			|| Cave::Entity::isPlayer(type)
+			|| Cave::Entity::isJimlin(type)))
+			continue;
+		createExplosion(cell);
+	}
+}
+
+void Cave::Map::updateQuasar(const int& index) {
+	using Q = Cave::Entity::Quasar;
+	int& mode = caveEntities[index].spawnCredit;
+	int& timer = caveEntities[index].extra;
+	int& phase = caveEntities[index].targetIndex;
+	// Never leave a site-like homeIndex on Quasar (hive/builder treat it as ownership).
+	caveEntities[index].homeIndex = -1;
+
+	if (editorIdle()) {
+		// Keep idle Quasars visible/editable when the sim is stopped mid-attack.
+		if (mode != Q::MODE_WANDER) {
+			mode = Q::MODE_WANDER;
+			timer = 0;
+			phase = Q::BEAM_HOLD0;
+			caveEntities[index].setAnimation(Q::idleAnimation());
+			caveEntities[index].clearTransition();
+			setEntityMoving(index, false);
+		}
+		updateEntityAnimation(index);
+		return;
+	}
+
+	if (mode == Q::MODE_WINDUP) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[index].getAnimation().currentFrame >= Q::ATTACK_COUNT - 1
+			|| caveEntities[index].animationLoopCompleted()) {
+			caveEntities[index].setAnimationFrame(Q::ATTACK_COUNT - 1);
+			mode = Q::MODE_BEAM;
+			phase = Q::BEAM_HOLD0;
+			timer = 0;
+		}
+		return;
+	}
+
+	if (mode == Q::MODE_BEAM) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		// Hold last attack frame while the beam runs.
+		caveEntities[index].setAnimation(Q::attackAnimation(false));
+		caveEntities[index].setAnimationFrame(Q::ATTACK_COUNT - 1);
+		setEntityMoving(index, false);
+
+		timer++;
+		switch (phase) {
+		case Q::BEAM_HOLD0:
+			if (timer >= Q::BEAM_HOLD0_TICKS) {
+				phase = Q::BEAM_HOLD1;
+				timer = 0;
+			}
+			break;
+		case Q::BEAM_HOLD1:
+			if (timer >= Q::BEAM_HOLD1_TICKS) {
+				phase = Q::BEAM_KILL;
+				timer = 0;
+				if (m_game)
+					m_game->soundManager.play(Sound::Effect::Quasar);
+			}
+			break;
+		case Q::BEAM_KILL:
+			if (timer >= Q::BEAM_KILL_TICKS) {
+				phase = Q::BEAM_OUT;
+				timer = 0;
+			}
+			break;
+		case Q::BEAM_OUT:
+			if (timer >= Q::BEAM_OUT_PER_FRAME * Q::BEAM_COUNT) {
+				mode = Q::MODE_WINDDOWN;
+				phase = Q::BEAM_HOLD0;
+				timer = 0;
+				caveEntities[index].setAnimation(Q::attackAnimation(true));
+			}
+			break;
+		default:
+			phase = Q::BEAM_HOLD0;
+			timer = 0;
+			break;
+		}
+		return;
+	}
+
+	if (mode == Q::MODE_WINDDOWN) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[index].getAnimation().currentFrame <= 0
+			|| caveEntities[index].animationLoopCompleted()) {
+			mode = Q::MODE_WANDER;
+			timer = Q::COOLDOWN_TICKS;
+			phase = Q::BEAM_HOLD0;
+			caveEntities[index].setAnimation(Q::idleAnimation());
+		}
+		return;
+	}
+
+	// MODE_WANDER — `extra` counts down the post-beam cooldown.
+	if (timer > 0)
+		--timer;
+
+	if (handleEnemyBasicUpdate(index)) return;
+
+	if (timer <= 0) {
+		const Cave::Entity::Direction los = quasarLineOfSightDirection(index);
+		if (los != Cave::Entity::Direction::NO_DIRECTION) {
+			setEntityDirection(index, los);
+			mode = Q::MODE_WINDUP;
+			timer = 0;
+			phase = Q::BEAM_HOLD0;
+			caveEntities[index].setAnimation(Q::attackAnimation(false));
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	tryWallFollowEmpty(index, false);
+}
+
+void Cave::Map::applySentinelBubble(const int& cell) {
+	using S = Cave::Entity::Sentinel;
+	if (!inBounds(cell)) return;
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(cell)];
+	if (!Cave::Entity::isMonster(ent.getType())) return;
+	// Refresh hold if already protected; otherwise start intro.
+	if (ent.sentinelBubble == S::BUBBLE_HOLD
+		|| ent.sentinelBubble == S::BUBBLE_INTRO) {
+		ent.sentinelBubble = S::BUBBLE_HOLD;
+		ent.sentinelBubbleTicks = 0;
+		return;
+	}
+	if (ent.sentinelBubble == S::BUBBLE_OUTRO) {
+		ent.sentinelBubble = S::BUBBLE_HOLD;
+		ent.sentinelBubbleTicks = 0;
+		return;
+	}
+	S::startBubble(ent);
+}
+
+void Cave::Map::updateSentinel(const int& index) {
+	using S = Cave::Entity::Sentinel;
+	int& mode = caveEntities[index].spawnCredit;
+	int& timer = caveEntities[index].extra;
+
+	if (mode == S::MODE_PULSE) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		// Wave expansion / end handled in updateSentinelPulses after all moves.
+		return;
+	}
+
+	// MODE_WANDER — Cave Gull wall-follow; pulse every WANDER_TICKS.
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+	updateEntityAnimation(index);
+	if (timer < S::WANDER_TICKS)
+		++timer;
+	if (timer >= S::WANDER_TICKS) {
+		mode = S::MODE_PULSE;
+		timer = 0;
+		// Stamp pulse start frame for smooth FX age (sub-tick interpolation).
+		caveEntities[index].targetIndex = static_cast<int>(globalCounter);
+		setEntityMoving(index, false);
+		if (m_game)
+			m_game->soundManager.play(Sound::Effect::Sentinel);
+		return;
+	}
+	if (getEntityTransitioning(index)) return;
+	tryWallFollowEmpty(index, true);
+}
+
+void Cave::Map::updateSentinelPulses() {
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
+	using S = Cave::Entity::Sentinel;
+	for (int i = 0; i < width * height; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::Sentinel) continue;
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (ent.spawnCredit != S::MODE_PULSE) continue;
+
+		++ent.extra;
+		// Visual age from pulse start frame — keep pulsing through the fade window
+		// so the shader can ease distortion + yellow out over the last 15%.
+		const int start = ent.targetIndex;
+		const float totalFrames = static_cast<float>(S::WAVE_TICKS * S::FRAMES_PER_TICK);
+		float visAge = 0.f;
+		if (start >= 0 && totalFrames > 0.f) {
+			visAge = static_cast<float>(static_cast<int>(globalCounter) - start)
+				/ totalFrames;
+		}
+		else {
+			visAge = static_cast<float>(ent.extra) / static_cast<float>(S::WAVE_TICKS);
+		}
+		const float age = std::clamp(visAge, 0.f, 1.f);
+		const int radius = std::min(S::AREA_HALF,
+			static_cast<int>(std::floor(age * static_cast<float>(S::AREA_HALF) + 0.999f)));
+		const int sx = i % width;
+		const int sy = i / width;
+
+		// Re-scan the whole filled square every tick so monsters that walk/slide
+		// into already-swept area still get a bubble (stationary or moving).
+		for (int dy = -radius; dy <= radius; ++dy) {
+			for (int dx = -radius; dx <= radius; ++dx) {
+				if (std::max(std::abs(dx), std::abs(dy)) > radius) continue;
+				const int nx = sx + dx;
+				const int ny = sy + dy;
+				if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+				const int cell = ny * width + nx;
+				if (cell == i) continue; // cannot protect itself
+				if (!Cave::Entity::isMonster(getEntityType(cell))) continue;
+				applySentinelBubble(cell);
+			}
+		}
+
+		// End only once age has fully reached 1 so the last-15% fade can play.
+		if (visAge >= 1.f) {
+			ent.spawnCredit = S::MODE_WANDER;
+			ent.extra = 0;
+			ent.targetIndex = -1;
+			ent.setAnimation(S::idleAnimation());
+		}
+	}
+}
+
+void Cave::Map::updateSentinelBubbles() {
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play
+		&& m_state != Cave::State::Pass
+		&& m_state != Cave::State::Pause)
+		return;
+	using S = Cave::Entity::Sentinel;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (ent.sentinelBubble == S::BUBBLE_NONE) continue;
+		++ent.sentinelBubbleTicks;
+		switch (ent.sentinelBubble) {
+		case S::BUBBLE_INTRO:
+			if (ent.sentinelBubbleTicks >= S::BUBBLE_COUNT) {
+				ent.sentinelBubble = S::BUBBLE_HOLD;
+				ent.sentinelBubbleTicks = 0;
+			}
+			break;
+		case S::BUBBLE_HOLD:
+			if (ent.sentinelBubbleTicks >= S::BUBBLE_HOLD_TICKS) {
+				ent.sentinelBubble = S::BUBBLE_OUTRO;
+				ent.sentinelBubbleTicks = 0;
+			}
+			break;
+		case S::BUBBLE_OUTRO:
+			if (ent.sentinelBubbleTicks >= S::BUBBLE_COUNT)
+				S::clearBubble(ent);
+			break;
+		default:
+			S::clearBubble(ent);
+			break;
+		}
+	}
+}
+
+bool Cave::Map::isViroInfectable(Cave::Entity::Type type) const {
+	if (type == Cave::Entity::Type::Viro) return false;
+	if (!Cave::Entity::isMonster(type)) return false;
+	switch (type) {
+	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Chaos:
+	case Cave::Entity::Type::Predator:
+	case Cave::Entity::Type::WormBody:
+	case Cave::Entity::Type::PufferBody:
+	case Cave::Entity::Type::ChargerBody:
+	case Cave::Entity::Type::CoralBud:
+	case Cave::Entity::Type::HiveTurn:
+		return false;
+	default:
+		return true;
+	}
+}
+
+int Cave::Map::nearestViroPrey(const int& from) const {
+	using V = Cave::Entity::Viro;
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0x7fffffff;
+	if (!inBounds(from)) return best;
+	const int fx = from % width;
+	const int fy = from / width;
+	for (int i = 0; i < width * height; ++i) {
+		if (i == from) continue;
+		const Cave::Entity::Type type = getEntityType(i);
+		if (!isViroInfectable(type)) continue;
+		if (V::isBusy(caveEntities[static_cast<size_t>(i)])) continue;
+		const int dx = (i % width) - fx;
+		const int dy = (i / width) - fy;
+		const int adx = dx < 0 ? -dx : dx;
+		const int ady = dy < 0 ? -dy : dy;
+		if (adx > V::DETECT_RADIUS || ady > V::DETECT_RADIUS) continue;
+		const int dist = adx + ady;
+		if (dist < bestDist) {
+			bestDist = dist;
+			best = i;
+		}
+	}
+	return best;
+}
+
+bool Cave::Map::viroCanDetectPrey(const int& index, const int& prey) {
+	using V = Cave::Entity::Viro;
+	if (!inBounds(index) || !inBounds(prey)) return false;
+	if (!isViroInfectable(getEntityType(prey))) return false;
+	if (V::isBusy(caveEntities[static_cast<size_t>(prey)])) return false;
+	const int dx = (index % width) - (prey % width);
+	const int dy = (index / width) - (prey / width);
+	const int adx = dx < 0 ? -dx : dx;
+	const int ady = dy < 0 ? -dy : dy;
+	if (adx > V::DETECT_RADIUS || ady > V::DETECT_RADIUS)
+		return false;
+	if (index == prey) return true;
+	if (isAdjacentCell(index, prey)) return true;
+	return findPathThroughEmpty(index, prey, false)
+		!= Cave::Entity::Direction::NO_DIRECTION;
+}
+
+void Cave::Map::transferViroOver(const int& from, const int& to) {
+	ensureCosmicUnder();
+	if (!inBounds(from) || !inBounds(to) || from == to) return;
+	if (from >= static_cast<int>(m_cosmicOver.size()) || to >= static_cast<int>(m_cosmicOver.size()))
+		return;
+	if (m_cosmicOver[static_cast<size_t>(from)].getType() != Cave::Entity::Type::Viro)
+		return;
+	const int holdFrame = m_cosmicOver[static_cast<size_t>(from)].getAnimation().currentFrame;
+	const int mode = Cave::Entity::Viro::mode(m_cosmicOver[static_cast<size_t>(from)]);
+	m_cosmicOver[static_cast<size_t>(to)] = std::move(m_cosmicOver[static_cast<size_t>(from)]);
+	m_cosmicOver[static_cast<size_t>(from)] = Cave::Entity::Base();
+	m_cosmicOver[static_cast<size_t>(to)].clearTransition();
+	m_cosmicOver[static_cast<size_t>(to)].setAnimationFrame(holdFrame);
+	Cave::Entity::Viro::setMode(m_cosmicOver[static_cast<size_t>(to)], mode);
+}
+
+bool Cave::Map::tryViroMount(const int& index, const int& host) {
+	using V = Cave::Entity::Viro;
+	if (!inBounds(index) || !inBounds(host)) return false;
+	if (getEntityType(index) != Cave::Entity::Type::Viro) return false;
+	if (!isViroInfectable(getEntityType(host))) return false;
+	if (getEntityTransitioning(index) || getEntityTransitioning(host)) return false;
+	if (V::isBusy(caveEntities[static_cast<size_t>(host)])) return false;
+
+	Cave::Entity::Direction dir = Cave::Entity::Direction::NO_DIRECTION;
+	for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+		if (getIndex(index, step) == host) {
+			dir = step;
+			break;
+		}
+	}
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
+
+	// Overlay slide on cosmic — host stays settled (no into-transition). Applying
+	// into on the host made Predators (and others) look like they were sliding.
+	ensureCosmicUnder();
+	if (host >= static_cast<int>(m_cosmicOver.size())) return false;
+	const Cave::Entity::Type overType = m_cosmicOver[static_cast<size_t>(host)].getType();
+	if (overType != Cave::Entity::Type::NoType && overType != Cave::Entity::Type::Viro)
+		return false;
+
+	Cave::Entity::Animation viroAnim = caveEntities[static_cast<size_t>(index)].getAnimation();
+	const int holdFrame = viroAnim.currentFrame;
+	setEntity(index, Cave::Entity::Space());
+
+	Cave::Entity::Base rider = Cave::Entity::Viro();
+	rider.setAnimation(viroAnim);
+	rider.setAnimationFrame(holdFrame);
+	Cave::Entity::Animation noPrev;
+	noPrev.frames.push_back(Cave::Entity::NO_TEXTURE_INDEX);
+	m_cosmicOver[static_cast<size_t>(host)] = std::move(rider);
+	m_cosmicOver[static_cast<size_t>(host)].applyIntoTransition(dir, noPrev, V::SLIDE_INC);
+
+	caveEntities[static_cast<size_t>(host)].viroInfestOverlay = V::MOUNTING;
+	caveEntities[static_cast<size_t>(host)].viroInfectFrames = 0;
+	caveEntities[static_cast<size_t>(host)].clearTransition();
+	setEntityMoving(host, false);
+	return true;
+}
+
+bool Cave::Map::tryViroChaseStep(const int& index, Cave::Entity::Direction dir, int host) {
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
+	const int dest = getIndex(index, dir);
+	if (dest == OUT_OF_BOUNDS_INDEX) return false;
+
+	if (dest == host || (inBounds(dest) && isViroInfectable(getEntityType(dest)))) {
+		const int prey = (dest == host || !inBounds(host)) ? dest : host;
+		if (Cave::Entity::Viro::isBusy(caveEntities[static_cast<size_t>(prey)]))
+			return false;
+		if (isAdjacentCell(index, prey))
+			return tryViroMount(index, prey);
+	}
+
+	if (getEntityTransitioning(dest)) {
+		const bool walkableGhost = hasTrait(Cave::Entity::Trait::Empty, dest)
+			|| isPassableGate(dest);
+		if (!walkableGhost) return false;
+		if (!caveEntities[dest].isAwayTransition()
+			&& getEntityType(dest) != Cave::Entity::Type::Space
+			&& !isPassableGate(dest))
+			return false;
+		Cave::Entity::Base saved = caveEntities[dest];
+		caveEntities[dest].clearTransition();
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir, Cave::Entity::Viro::SLIDE_INC))
+			return true;
+		caveEntities[dest] = std::move(saved);
+		return false;
+	}
+
+	return tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir, Cave::Entity::Viro::SLIDE_INC);
+}
+
+void Cave::Map::updateViroChaseHalfTick() {
+	if (m_state != Cave::State::Play) return;
+	for (int index = 0; index < width * height; ++index) {
+		if (getEntityType(index) != Cave::Entity::Type::Viro) continue;
+		if (isMonsterImpactFrozen(index)) continue;
+		if (Cave::Entity::Viro::mode(caveEntities[index]) != Cave::Entity::Viro::MODE_CHASE)
+			continue;
+		updateViro(index);
+	}
+}
+
+void Cave::Map::updateViroInfections() {
+	using V = Cave::Entity::Viro;
+	if (editorIdle()) return;
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pause)
+		return;
+
+	std::vector<int> burst;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		// Cosmic mount overlay finished — start infection countdown + infest strip.
+		if (ent.viroInfestOverlay == V::MOUNTING) {
+			if (!isViroInfectable(ent.getType())) {
+				ent.viroInfestOverlay = -1;
+				ent.viroInfectFrames = 0;
+				ensureCosmicUnder();
+				if (i < static_cast<int>(m_cosmicOver.size())
+					&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro)
+					m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
+				continue;
+			}
+			ensureCosmicUnder();
+			bool mountSliding = false;
+			if (i < static_cast<int>(m_cosmicOver.size())
+				&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro) {
+				mountSliding = m_cosmicOver[static_cast<size_t>(i)].isTransitioning();
+				if (!mountSliding)
+					m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
+			}
+			if (mountSliding) continue;
+			ent.viroInfectFrames = V::INFECT_FRAMES;
+			ent.viroInfestOverlay = 0;
+			continue;
+		}
+		if (ent.viroInfectFrames <= 0) {
+			ent.viroInfestOverlay = -1;
+			continue;
+		}
+		if (!isViroInfectable(ent.getType())) {
+			ent.viroInfectFrames = 0;
+			ent.viroInfestOverlay = -1;
+			continue;
+		}
+		if (m_state != Cave::State::Play) continue;
+		--ent.viroInfectFrames;
+		if (ent.viroInfectFrames <= 0)
+			burst.push_back(i);
+	}
+	for (int cell : burst)
+		createViroBurst(cell);
+}
+
+void Cave::Map::updateViro(const int& index) {
+	using V = Cave::Entity::Viro;
+	const bool fullTick = Utils::TickCounter::onTick();
+	if (fullTick)
+		updateEntityAnimation(index);
+	if (editorIdle()) return;
+
+	// Protozo-like death (Jim / lava / amoeba). Anim already stepped on full ticks only
+	// so half-tick chase does not double-speed the sheet.
+	if (handleEnemyDeath(index)) return;
+	if (getEntityType(index) != Cave::Entity::Type::Viro) return;
+	if (getEntityTransitioning(index)) return;
+
+	int mode = V::mode(caveEntities[index]);
+	const int prey = nearestViroPrey(index);
+	if (viroCanDetectPrey(index, prey)) {
+		V::setMode(caveEntities[index], V::MODE_CHASE);
+		mode = V::MODE_CHASE;
+	}
+	else if (mode == V::MODE_CHASE) {
+		V::setMode(caveEntities[index], V::MODE_WANDER);
+		mode = V::MODE_WANDER;
+		caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
+	}
+
+	if (mode == V::MODE_CHASE) {
+		if (inBounds(prey) && isAdjacentCell(index, prey)
+			&& !V::isBusy(caveEntities[static_cast<size_t>(prey)])) {
+			if (tryViroMount(index, prey))
+				return;
+		}
+		const Cave::Entity::Direction dir = findPathThroughEmpty(index, prey, false);
+		if (dir != Cave::Entity::Direction::NO_DIRECTION
+			&& tryViroChaseStep(index, dir, prey))
+			return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (!fullTick) return;
+	tryWallFollowEmpty(index, false);
+}
+
+void Cave::Map::updateShelled(const int& index) {
+	using S = Cave::Entity::Shelled;
+	if (getEntityType(index) != Cave::Entity::Type::Shelled) return;
+
+	auto shelledCell = [this](int from) {
+		if (getEntityType(from) == Cave::Entity::Type::Shelled) return from;
+		const int below = getIndex(from, Cave::Entity::Direction::DOWN);
+		if (inBounds(below) && getEntityType(below) == Cave::Entity::Type::Shelled)
+			return below;
+		const int left = getIndex(from, Cave::Entity::Direction::LEFT);
+		if (inBounds(left) && getEntityType(left) == Cave::Entity::Type::Shelled)
+			return left;
+		const int right = getIndex(from, Cave::Entity::Direction::RIGHT);
+		if (inBounds(right) && getEntityType(right) == Cave::Entity::Type::Shelled)
+			return right;
+		return OUT_OF_BOUNDS_INDEX;
+	};
+
+	auto setSleepStableTraits = [](Cave::Entity::Base& e, bool on) {
+		if (on) {
+			e.addTrait(Cave::Entity::Trait::Pushable);
+			e.addTrait(Cave::Entity::Trait::Slippery);
+		}
+		else {
+			e.removeTrait(Cave::Entity::Trait::Pushable);
+			e.removeTrait(Cave::Entity::Trait::Slippery);
+		}
+	};
+
+	auto holdSleepPose = [this](int cell) {
+		if (getEntityType(cell) != Cave::Entity::Type::Shelled) return;
+		Cave::Entity::Base& e = caveEntities[static_cast<size_t>(cell)];
+		if (S::mode(e) == S::MODE_SLEEP)
+			e.setAnimationFrame(S::SLEEP_COUNT - 1);
+	};
+
+	// Fall like Patrol: pose first, then fall helpers — never updateFallableEntity's
+	// anim advance (that loops the sleep strip and looks like a horizontal slide).
+	auto shelledSleepFall = [this, &shelledCell, &holdSleepPose](int cell) {
+		holdSleepPose(cell);
+		if (getEntityTransitioning(cell) && !getEntityFalling(cell)
+			&& !caveEntities[static_cast<size_t>(cell)].airborne
+			&& !caveEntities[static_cast<size_t>(cell)].fallPending)
+			return;
+
+		constexpr Cave::Entity::Direction gravity = Cave::Entity::Direction::DOWN;
+		updateFallableEntityDirection(cell, gravity);
+		const int ahead = getIndex(cell, gravity);
+		if (handleEntityFalling(cell, ahead, gravity)
+			|| tryJimlinBlockTransport(ahead)
+			|| handleEntityLanding(cell, ahead)
+			|| handleEntitySlip(cell, ahead, gravity)) {
+			const int after = shelledCell(cell);
+			if (inBounds(after)) {
+				holdSleepPose(after);
+				setEntityMoving(after, false);
+			}
+			return;
+		}
+		holdSleepPose(cell);
+		setEntityMoving(cell, false);
+	};
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	int mode = S::mode(ent);
+
+	if (S::isSleepPhase(ent)) {
+		if (editorIdle()) {
+			holdSleepPose(index);
+			return;
+		}
+		if (handleEnemyDeath(index)) return;
+
+		Cave::Entity::Base* live = &caveEntities[static_cast<size_t>(index)];
+		mode = S::mode(*live);
+
+		// One manual frame step per tick — do not also call updateEntityAnimation.
+		if (mode == S::MODE_SLEEP) {
+			++live->extra;
+			if (live->extra >= S::SLEEP_TICKS) {
+				S::setMode(*live, S::MODE_FROM_SLEEP);
+				live->extra = 0;
+				live->setAnimation(S::sleepAnimation(S::SLEEP_COUNT - 1));
+				mode = S::MODE_FROM_SLEEP;
+			}
+		}
+
+		if (mode == S::MODE_TO_SLEEP || mode == S::MODE_FROM_SLEEP) {
+			const int frame = live->getAnimation().currentFrame;
+			if (mode == S::MODE_TO_SLEEP) {
+				if (frame < S::SLEEP_COUNT - 1) {
+					live->setAnimationFrame(frame + 1);
+				}
+				else {
+					S::setMode(*live, S::MODE_SLEEP);
+					live->extra = 0;
+					setSleepStableTraits(*live, true);
+					live->setAnimationFrame(S::SLEEP_COUNT - 1);
+					mode = S::MODE_SLEEP;
+				}
+			}
+			else {
+				if (frame > 0) {
+					live->setAnimationFrame(frame - 1);
+				}
+				else {
+					setSleepStableTraits(*live, false);
+					live->falling = false;
+					live->fallPending = false;
+					live->airborne = false;
+					live->moving = false;
+					S::setMode(*live, S::MODE_ACTIVE);
+					live->extra = 0;
+					live->setAnimation(S::activeAnimation());
+					return;
+				}
+			}
+		}
+
+		// Keep pushable+slippery for the whole sleep phase (incl. in/out).
+		setSleepStableTraits(*live, true);
+		shelledSleepFall(index);
+		return;
+	}
+
+	// ACTIVE / BARE: Protozo-like walk. Timer before wall-follow so Space-under sleeps.
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+	if (mode != S::MODE_BARE) {
+		Cave::Entity::Base& self = caveEntities[static_cast<size_t>(index)];
+		setSleepStableTraits(self, false);
+		++self.extra;
+		if (self.extra >= S::ACTIVE_TICKS) {
+			S::setMode(self, S::MODE_TO_SLEEP);
+			self.extra = 0;
+			self.setAnimation(S::sleepAnimation(0));
+			setSleepStableTraits(self, true);
+			// Drop any leftover walk slide so the first fall captures a clean pose.
+			if (self.isFullyInTile())
+				self.clearTransition();
+			shelledSleepFall(index);
+			return;
+		}
+	}
+	if (!getEntityTransitioning(index))
+		tryWallFollowEmpty(index, false);
+}
+
+void Cave::Map::updateSquipus(const int& index) {
+	using S = Cave::Entity::Squipus;
+
+	// Out of water: fall / slip like a Fish.
+	if (!isWaterCell(index)) {
+		caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
+		caveEntities[index].extra = 0;
+		if (editorIdle()) {
+			updateEntityAnimation(index);
+			return;
+		}
+		if (handleEnemyDeath(index)) return;
+		updateFallableEntity(index);
+		return;
+	}
+
+	// Entered water while falling: settle, then resume swimming.
+	if (!isHiveBubbled(index)
+		&& (getEntityFalling(index) || caveEntities[index].fallPending
+			|| caveEntities[index].airborne)) {
+		setEntityFalling(index, false);
+		caveEntities[index].fallPending = false;
+		caveEntities[index].airborne = false;
+		setEntityMoving(index, false);
+	}
+
+	if (handleEnemyBasicUpdate(index)) return;
+
+	const int prey = nearestJimIndex(index);
+	if (inBounds(prey) && isWaterCell(prey) && sameWaterBody(index, prey)) {
+		// Hunt Jim while he shares this water body; drop wander state.
+		caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
+		caveEntities[index].extra = 0;
+		const Cave::Entity::Direction dir = findPathThroughWater(index, prey, true);
+		if (dir != Cave::Entity::Direction::NO_DIRECTION)
+			tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir);
+		else
+			setEntityMoving(index, false);
+		return;
+	}
+
+	wanderTowardRandomWaterEmpty(index, S::HOLD_TICKS);
+}
+
 void Cave::Map::ensureJimlinParasiteSize() {
 	const size_t n = static_cast<size_t>(width * height);
 	if (m_jimlinParasiteFrames.size() != n)
@@ -3244,6 +5714,7 @@ void Cave::Map::updateParasiteChaseHalfTick() {
 	if (m_state != Cave::State::Play) return;
 	for (int index = 0; index < width * height; ++index) {
 		if (getEntityType(index) != Cave::Entity::Type::Parasite) continue;
+		if (isMonsterImpactFrozen(index)) continue;
 		if (Cave::Entity::Parasite::mode(caveEntities[index]) != Cave::Entity::Parasite::MODE_CHASE)
 			continue;
 		updateParasite(index);
@@ -8835,12 +11306,14 @@ Cave::Entity::Base Cave::Map::hiveCargoEntity(Cave::Entity::Type type, int textu
 	switch (type) {
 	case Cave::Entity::Type::Boulder: item = Cave::Entity::Boulder(); break;
 	case Cave::Entity::Type::MossyBoulder: item = Cave::Entity::MossyBoulder(); break;
+	case Cave::Entity::Type::SnowBoulder: item = Cave::Entity::SnowBoulder(); break;
 	case Cave::Entity::Type::HotBoulder: item = Cave::Entity::HotBoulder(); break;
 	case Cave::Entity::Type::HotBoulderCracked: item = Cave::Entity::HotBoulderCracked(); break;
 	case Cave::Entity::Type::MagicBoulder: item = Cave::Entity::MagicBoulder(); break;
 	case Cave::Entity::Type::Diamond: item = Cave::Entity::Diamond(); break;
 	case Cave::Entity::Type::FragileDiamond: item = Cave::Entity::FragileDiamond(); break;
 	case Cave::Entity::Type::HollowDiamond: item = Cave::Entity::HollowDiamond(); break;
+	case Cave::Entity::Type::Paragon: item = Cave::Entity::Paragon(); break;
 	case Cave::Entity::Type::Ore: item = Cave::Entity::Ore(); break;
 	default: {
 		// Keep the monster's multi-frame anim so it still idles inside a deposit bubble.
@@ -10160,12 +12633,19 @@ void Cave::Map::updatePredator(const int& index) {
 	}
 
 	using P = Cave::Entity::Predator;
+	using V = Cave::Entity::Viro;
 	int& mode = caveEntities[index].spawnCredit;
 	int& frame = caveEntities[index].extra;
 	int& target = caveEntities[index].targetIndex;
 	const bool transforming = mode == P::MODE_TO_AGGRO || mode == P::MODE_TO_IDLE;
 	if (!transforming)
 		updateEntityAnimation(index);
+
+	// Hold still while Viro slides on (cosmic mount overlay).
+	if (V::isMounting(caveEntities[static_cast<size_t>(index)])) {
+		setEntityMoving(index, false);
+		return;
+	}
 
 	bool adjacentPrey = false;
 	if (!transforming && !getEntityTransitioning(index)) {
@@ -11228,6 +13708,7 @@ bool Cave::Map::tryWanderBoulderEater(const int& index, bool canEat) {
 	auto eatFood = [this, index](Cave::Entity::Direction dir) {
 		return tryMoveEnemy(index, Cave::Entity::Type::Boulder, dir)
 			|| tryMoveEnemy(index, Cave::Entity::Type::MossyBoulder, dir)
+			|| tryMoveEnemy(index, Cave::Entity::Type::SnowBoulder, dir)
 			|| tryMoveEnemy(index, Cave::Entity::Type::MagicBoulder, dir)
 			|| tryMoveEnemy(index, Cave::Entity::Type::GallopEgg, dir)
 			|| tryMoveEnemy(index, Cave::Entity::Type::MacowEgg, dir)
@@ -11522,6 +14003,9 @@ bool Cave::Map::petrifyRuby(const int& cell) {
 Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	switch (type) {
 	case Cave::Entity::Type::Protozo: return Cave::Entity::Protozo();
+	case Cave::Entity::Type::Yeti: return Cave::Entity::Yeti();
+	case Cave::Entity::Type::Sleeper: return Cave::Entity::Sleeper();
+	case Cave::Entity::Type::SnowStorm: return Cave::Entity::SnowStorm();
 	case Cave::Entity::Type::CaveGull: return Cave::Entity::CaveGull();
 	case Cave::Entity::Type::Spinner: return Cave::Entity::Spinner();
 	case Cave::Entity::Type::Cilia: return Cave::Entity::Cilia();
@@ -11565,6 +14049,11 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Caterpillar: return Cave::Entity::Caterpillar();
 	case Cave::Entity::Type::Butterfly: return Cave::Entity::Butterfly();
 	case Cave::Entity::Type::Jelly: return Cave::Entity::Jelly();
+	case Cave::Entity::Type::Soul: return Cave::Entity::Soul();
+	case Cave::Entity::Type::Funnel: return Cave::Entity::Funnel();
+	case Cave::Entity::Type::FunnelCrazed: return Cave::Entity::FunnelCrazed();
+	case Cave::Entity::Type::Mesmer: return Cave::Entity::Mesmer();
+	case Cave::Entity::Type::Zohal: return Cave::Entity::Zohal();
 	case Cave::Entity::Type::Mimic: return Cave::Entity::Mimic();
 	case Cave::Entity::Type::Shade: return Cave::Entity::Shade();
 	case Cave::Entity::Type::Grouper: return Cave::Entity::Grouper();
@@ -11575,6 +14064,13 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Parasite: return Cave::Entity::Parasite();
 	case Cave::Entity::Type::Agent: return Cave::Entity::Agent();
 	case Cave::Entity::Type::RoseFly: return Cave::Entity::RoseFly();
+	case Cave::Entity::Type::Puppeteer: return Cave::Entity::Puppeteer();
+	case Cave::Entity::Type::Squipus: return Cave::Entity::Squipus();
+	case Cave::Entity::Type::Patrol: return Cave::Entity::Patrol();
+	case Cave::Entity::Type::Quasar: return Cave::Entity::Quasar();
+	case Cave::Entity::Type::Sentinel: return Cave::Entity::Sentinel();
+	case Cave::Entity::Type::Viro: return Cave::Entity::Viro();
+	case Cave::Entity::Type::Shelled: return Cave::Entity::Shelled();
 	case Cave::Entity::Type::Compressor: return Cave::Entity::Compressor();
 	case Cave::Entity::Type::HiveMatriarch: return Cave::Entity::HiveMatriarch();
 	case Cave::Entity::Type::HiveLarva: return Cave::Entity::HiveLarva();
@@ -11591,9 +14087,9 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 Cave::Entity::Base Cave::Map::randomMonsterExceptGod() const {
 	using W = Cave::Entity::Well;
 	const int n = static_cast<int>(sizeof(W::SUMMON_OPTIONS) / sizeof(W::SUMMON_OPTIONS[0]));
-	int choices[64];
+	int choices[96];
 	int count = 0;
-	for (int i = 0; i < n && count < 64; ++i) {
+	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
 		if (type == Cave::Entity::Type::God) continue;
 		choices[count++] = i;
@@ -12226,9 +14722,9 @@ bool Cave::Map::chaosHasOtherMonsters() const {
 Cave::Entity::Base Cave::Map::randomChaosSummonMonster() const {
 	using W = Cave::Entity::Well;
 	const int n = static_cast<int>(sizeof(W::SUMMON_OPTIONS) / sizeof(W::SUMMON_OPTIONS[0]));
-	Cave::Entity::Type choices[64];
+	Cave::Entity::Type choices[96];
 	int count = 0;
-	for (int i = 0; i < n && count < 64; ++i) {
+	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
 		if (type == Cave::Entity::Type::God
 			|| type == Cave::Entity::Type::Charger
@@ -12383,6 +14879,7 @@ void Cave::Map::updatePyramChaseHalfTick() {
 	if (m_state != Cave::State::Play) return;
 	for (int index = 0; index < width * height; ++index) {
 		if (getEntityType(index) != Cave::Entity::Type::Pyram) continue;
+		if (isMonsterImpactFrozen(index)) continue;
 		updatePyram(index);
 	}
 }
@@ -13561,6 +16058,7 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	switch (type) {
 	case Cave::Entity::Type::Eater:
 	case Cave::Entity::Type::Protozo:
+	case Cave::Entity::Type::Yeti:
 	case Cave::Entity::Type::Cilia:
 	case Cave::Entity::Type::Aggressor:
 	case Cave::Entity::Type::CaveGull:
@@ -13624,6 +16122,11 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::ButterflyRelease:
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
+	case Cave::Entity::Type::Soul:
+	case Cave::Entity::Type::Funnel:
+	case Cave::Entity::Type::FunnelCrazed:
+	case Cave::Entity::Type::Mesmer:
+	case Cave::Entity::Type::Zohal:
 	case Cave::Entity::Type::Mimic:
 	case Cave::Entity::Type::Shade:
 	case Cave::Entity::Type::Grouper:
@@ -13642,6 +16145,15 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::CoralBud:
 	case Cave::Entity::Type::Parasite:
 	case Cave::Entity::Type::Agent:
+	case Cave::Entity::Type::Puppeteer:
+	case Cave::Entity::Type::Squipus:
+	case Cave::Entity::Type::Patrol:
+	case Cave::Entity::Type::Quasar:
+	case Cave::Entity::Type::Sentinel:
+	case Cave::Entity::Type::Viro:
+	case Cave::Entity::Type::Shelled:
+	case Cave::Entity::Type::Sleeper:
+	case Cave::Entity::Type::SnowStorm:
 		return true;
 	default:
 		return false;
@@ -13783,6 +16295,7 @@ bool Cave::Map::isGluttonFood(const int& index) const {
 	case Cave::Entity::Type::Diamond:
 	case Cave::Entity::Type::FragileDiamond:
 	case Cave::Entity::Type::HollowDiamond:
+	case Cave::Entity::Type::Paragon:
 	case Cave::Entity::Type::Ore:
 	case Cave::Entity::Type::Amoeba:
 	case Cave::Entity::Type::CaveGull:
@@ -13898,6 +16411,7 @@ bool Cave::Map::tryMoveGlutton(const int& index, const Cave::Entity::Direction& 
 		case Cave::Entity::Type::Diamond:
 		case Cave::Entity::Type::FragileDiamond:
 		case Cave::Entity::Type::HollowDiamond:
+		case Cave::Entity::Type::Paragon:
 			m_game->soundManager.play(Sound::Effect::Collect);
 			break;
 		case Cave::Entity::Type::Amoeba:
@@ -14030,6 +16544,7 @@ bool Cave::Map::isDiamond(const int& index) const {
 	case Cave::Entity::Type::Diamond:
 	case Cave::Entity::Type::FragileDiamond:
 	case Cave::Entity::Type::HollowDiamond:
+	case Cave::Entity::Type::Paragon:
 		return true;
 	default:
 		return false;
@@ -14037,7 +16552,9 @@ bool Cave::Map::isDiamond(const int& index) const {
 }
 
 bool Cave::Map::isGallopDiamond(const int& index) const {
-	return inBounds(index) && getEntityType(index) == Cave::Entity::Type::Diamond;
+	if (!inBounds(index)) return false;
+	const Cave::Entity::Type t = getEntityType(index);
+	return t == Cave::Entity::Type::Diamond || t == Cave::Entity::Type::Paragon;
 }
 
 int Cave::Map::findNearestReachableDiamond(const int& index) const {
@@ -14156,6 +16673,7 @@ bool Cave::Map::tryMoveBinocule(const int& index, const Cave::Entity::Direction&
 bool Cave::Map::isPathfindMonster(const int& index) const {
 	switch (getEntityType(index)) {
 	case Cave::Entity::Type::Protozo:
+	case Cave::Entity::Type::Yeti:
 	case Cave::Entity::Type::CaveGull:
 	case Cave::Entity::Type::Spinner:
 	case Cave::Entity::Type::Cilia:
@@ -14188,6 +16706,11 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::Caterpillar:
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
+	case Cave::Entity::Type::Soul:
+	case Cave::Entity::Type::Funnel:
+	case Cave::Entity::Type::FunnelCrazed:
+	case Cave::Entity::Type::Mesmer:
+	case Cave::Entity::Type::Zohal:
 	case Cave::Entity::Type::Mimic:
 	case Cave::Entity::Type::Shade:
 	case Cave::Entity::Type::Grouper:
@@ -14205,6 +16728,15 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::CoralBud:
 	case Cave::Entity::Type::Parasite:
 	case Cave::Entity::Type::Agent:
+	case Cave::Entity::Type::Puppeteer:
+	case Cave::Entity::Type::Squipus:
+	case Cave::Entity::Type::Patrol:
+	case Cave::Entity::Type::Quasar:
+	case Cave::Entity::Type::Sentinel:
+	case Cave::Entity::Type::Viro:
+	case Cave::Entity::Type::Shelled:
+	case Cave::Entity::Type::Sleeper:
+	case Cave::Entity::Type::SnowStorm:
 		return true;
 	default:
 		return false;
@@ -14278,6 +16810,7 @@ bool Cave::Map::isFallableEntity(const int& index) const {
 	switch (getEntityType(index)) {
 	case Cave::Entity::Type::Boulder:
 	case Cave::Entity::Type::MossyBoulder:
+	case Cave::Entity::Type::SnowBoulder:
 	case Cave::Entity::Type::MagicBoulder:
 	case Cave::Entity::Type::HotBoulder:
 	case Cave::Entity::Type::HotBoulderCracked:
@@ -14313,6 +16846,15 @@ bool Cave::Map::isFallableEntity(const int& index) const {
 		// Only fallable when dry. In water, update with other monsters so traps
 		// can catch a settled fish before it starts the next swim slide.
 		return !isWaterCell(index);
+	case Cave::Entity::Type::Squipus:
+		if (isHiveBubbled(index)) return true;
+		return !isWaterCell(index);
+	case Cave::Entity::Type::Patrol:
+		return true;
+	case Cave::Entity::Type::Shelled:
+		return Cave::Entity::Shelled::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+	case Cave::Entity::Type::Sleeper:
+		return Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
 	default:
 		return isHiveBubbled(index);
 	}
@@ -14413,10 +16955,17 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 	const bool shadeStealthed = type == Cave::Entity::Type::Shade
 		&& Cave::Entity::Shade::isStealthed(caveEntities[index]);
 
+	const bool shelledAsleep = type == Cave::Entity::Type::Shelled
+		&& Cave::Entity::Shelled::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+	const bool sleeperAsleep = type == Cave::Entity::Type::Sleeper
+		&& Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+
 	if (type != Cave::Entity::Type::God
 		&& type != Cave::Entity::Type::Compressor
 		&& type != Cave::Entity::Type::Coral
 		&& type != Cave::Entity::Type::Parasite
+		&& !shelledAsleep
+		&& !sleeperAsleep
 		&& isAdjacentToJimlin(index)) {
 		if (shadeStealthed) {
 			// Invisible Shade does not explode on Jimlin contact (would kill the player).
@@ -14499,6 +17048,11 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 		}
 		if (type == Cave::Entity::Type::Compressor) {
 			// Safe for Jim/Jimlin; still dies to amoeba.
+			if (!isAdjacentTo(index, Cave::Entity::Type::Amoeba))
+				return false;
+		}
+		if (shelledAsleep || sleeperAsleep) {
+			// Sleeping shell / sleeper is inert / pushable — no contact kill; amoeba still kills.
 			if (!isAdjacentTo(index, Cave::Entity::Type::Amoeba))
 				return false;
 		}
@@ -14873,7 +17427,8 @@ bool Cave::Map::chargerIsShoveable(const int& index) const {
 		|| hasTrait(Cave::Entity::Trait::Collectable, index)
 		|| type == Cave::Entity::Type::Diamond
 		|| type == Cave::Entity::Type::FragileDiamond
-		|| type == Cave::Entity::Type::HollowDiamond;
+		|| type == Cave::Entity::Type::HollowDiamond
+		|| type == Cave::Entity::Type::Paragon;
 }
 
 bool Cave::Map::chargerSightClear(const int& center, const int& jim, const Cave::Entity::Direction& dir) const {

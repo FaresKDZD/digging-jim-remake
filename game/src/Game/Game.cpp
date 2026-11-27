@@ -7,6 +7,8 @@
 #include "HUD/Level/InventoryMenu.h"
 #include "HUD/Level/PauseMenu.h"
 #include "HUD/MainMenu/MainMenu.h"
+#include "Survival/World.h"
+#include "Survival/Menu.h"
 
 #include "Cave/Map/Map.h"
 #include "Cave/Manager/Manager.h"
@@ -213,6 +215,9 @@ void Game::sendSignal(const GameSignal& signal) {
         soundManager.stop(Sound::Effect::Amoeba);
         soundManager.stop(Sound::Effect::MagicWall);
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         if (previousState == GameState::GameDone || previousState == GameState::GameOver)
             setCaveNumber(m_chosenCaveNumber);
     }
@@ -323,6 +328,9 @@ void Game::handleCavePlay(const GameSignal& signal) {
         m_gameIsPaused = false;
         m_quitConfirmOpen = false;
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         break;
 
     case GameSignal::CavePause:
@@ -348,6 +356,9 @@ void Game::handleCavePlay(const GameSignal& signal) {
         soundManager.stop(Sound::Effect::Amoeba);
         soundManager.stop(Sound::Effect::MagicWall);
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         break;
 
     default:
@@ -376,6 +387,9 @@ void Game::handleCavePass(const GameSignal& signal) {
         soundManager.stop(Sound::Effect::Amoeba);
         soundManager.stop(Sound::Effect::MagicWall);
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         break;
 
     default:
@@ -391,6 +405,8 @@ void Game::handleCaveFail(const GameSignal& signal) {
             m_gameState = GameState::GameOver;
             m_caveActive = false;
             m_revealCaveHUD = false;
+            if (m_survivalMode)
+                m_exitedFromCave = true;
             break;
         }
         resetCaveState();
@@ -401,6 +417,9 @@ void Game::handleCaveFail(const GameSignal& signal) {
         m_gameIsPaused = false;
         m_quitConfirmOpen = false;
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         break;
 
     case GameSignal::GotoMainMenu:
@@ -413,6 +432,9 @@ void Game::handleCaveFail(const GameSignal& signal) {
         soundManager.stop(Sound::Effect::Amoeba);
         soundManager.stop(Sound::Effect::MagicWall);
         soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
         break;
 
     default:
@@ -461,7 +483,29 @@ bool Game::run(const std::string& caveFile, int startCave, bool editorMode, bool
     }
 }
 
+bool Game::runSurvival(bool fullscreen) {
+    m_survivalMode = true;
+    m_editorMode = false;
+    m_editorFullscreen = fullscreen;
+    m_developerMode = false;
+    try {
+        mainGameLoop();
+        return true;
+    }
+    catch (const std::exception& e) {
+        m_lastError = e.what();
+        std::cerr << "Fatal error: " << e.what() << std::endl;
+        return false;
+    }
+}
+
+void Game::clearExitedFromCave() {
+    m_exitedFromCave = false;
+}
+
 void Game::mainGameLoop() {
+
+    const std::string windowTitle = m_survivalMode ? "Digjim Survival" : APPLICATION_NAME;
 
     // Borderless windowed (not exclusive Fullscreen): fills the screen like before,
     // but avoids the white mode-switch flash and blank screen-capture surfaces.
@@ -471,12 +515,12 @@ void Game::mainGameLoop() {
         // promoted to exclusive fullscreen and break recording/capture.
         sf::Vector2u size = desk.size;
         size.y += 1;
-        window = sf::RenderWindow(sf::VideoMode(size, desk.bitsPerPixel), APPLICATION_NAME,
+        window = sf::RenderWindow(sf::VideoMode(size, desk.bitsPerPixel), windowTitle,
             sf::Style::None, sf::State::Windowed);
         window.setPosition({ 0, 0 });
     }
     else {
-        window = sf::RenderWindow(sf::VideoMode({ SCREEN_WIDTH, SCREEN_HEIGHT }), APPLICATION_NAME);
+        window = sf::RenderWindow(sf::VideoMode({ SCREEN_WIDTH, SCREEN_HEIGHT }), windowTitle);
     }
     window.setVisible(false);
     setRefreshrate();
@@ -509,20 +553,27 @@ void Game::mainGameLoop() {
     HUD::Developer::FPSCounter fpsCounter;
     HUD::Developer::CameraCenter cameraCenter;
 
-    if (m_editorMode) { mainMenu.toggleMainMenuHidden(true); }
+    std::unique_ptr<Survival::World> survivalWorld;
+    Survival::Menu survivalMenu(this);
+    bool survivalImGuiInit = false;
+
+    if (m_editorMode || m_survivalMode) { mainMenu.toggleMainMenuHidden(true); }
 
     shaderManager.loadAllShaders();
-    caveManager.load();
-    m_caveFilenames = caveManager.getCaveFiles();
-    setCaveDoorLookup([&caveManager](int fileIndex, int caveNumber) {
-        const auto doors = caveManager.countDoors(fileIndex, caveNumber);
-        return DoorCount{ doors.start, doors.exit };
-    });
+    if (!m_survivalMode) {
+        caveManager.load();
+        m_caveFilenames = caveManager.getCaveFiles();
+        setCaveDoorLookup([&caveManager](int fileIndex, int caveNumber) {
+            const auto doors = caveManager.countDoors(fileIndex, caveNumber);
+            return DoorCount{ doors.start, doors.exit };
+        });
+    }
 
     levelPanel.load();
     inventoryMenu.load();
     pauseMenu.load();
-    mainMenu.load();
+    if (!m_survivalMode)
+        mainMenu.load();
 
     if (m_editorMode)
     {
@@ -546,6 +597,15 @@ void Game::mainGameLoop() {
         m_gameState        = GameState::CaveLoad;
         m_revealCaveHUD    = true;
         m_caveActive       = true;
+    }
+    else if (m_survivalMode)
+    {
+        if (!ImGui::SFML::Init(window))
+            throw std::runtime_error("Failed to initialize ImGui for Digjim Survival");
+        survivalImGuiInit = true;
+        survivalMenu.setVisible(true);
+        m_gameState = GameState::MainMenu;
+        sendSignal(GameSignal::StartMusic);
     }
     else
     {
@@ -692,6 +752,36 @@ void Game::mainGameLoop() {
             static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
     }
 
+    sf::RenderTexture nebulaMaskRt(sf::Vector2u(SCREEN_WIDTH, SCREEN_HEIGHT));
+    nebulaMaskRt.setSmooth(false);
+    sf::Shader nebulaWaveShader;
+    bool nebulaWaveOk = nebulaWaveShader.loadFromFile(
+        "./assets/shaders/nebula_wave.frag", sf::Shader::Type::Fragment);
+    if (nebulaWaveOk) {
+        nebulaWaveShader.setUniform("time", 0.f);
+        nebulaWaveShader.setUniform("tint", sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f });
+        nebulaWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        nebulaWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        nebulaWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+    }
+
+    sf::RenderTexture elixirMaskRt(sf::Vector2u(SCREEN_WIDTH, SCREEN_HEIGHT));
+    elixirMaskRt.setSmooth(false);
+    sf::Shader elixirWaveShader;
+    bool elixirWaveOk = elixirWaveShader.loadFromFile(
+        "./assets/shaders/elixir_wave.frag", sf::Shader::Type::Fragment);
+    if (elixirWaveOk) {
+        elixirWaveShader.setUniform("time", 0.f);
+        elixirWaveShader.setUniform("tint", sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f });
+        elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        elixirWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+    }
+
     sf::Shader agentWaveShader;
     bool agentWaveOk = agentWaveShader.loadFromFile(
         "./assets/shaders/agent_wave.frag", sf::Shader::Type::Fragment);
@@ -725,6 +815,165 @@ void Game::mainGameLoop() {
         }
     };
 
+    sf::Shader sentinelWaveShader;
+    bool sentinelWaveOk = sentinelWaveShader.loadFromFile(
+        "./assets/shaders/sentinel_wave.frag", sf::Shader::Type::Fragment);
+    if (sentinelWaveOk) {
+        sentinelWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        sentinelWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        sentinelWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        sentinelWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Sentinel::WAVE_CENTER_CAP; ++i) {
+            sentinelWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            sentinelWaveShader.setUniform(
+                ("age" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindSentinelWaves = [&](sf::Shader& shader, const Cave::Map& m, int offset) {
+        const auto& waves = m.sentinelWaveFx();
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Sentinel::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Sentinel::WAVE_CENTER_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), w.age);
+            }
+            else {
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
+    sf::Shader zohalBoulderWaveShader;
+    bool zohalBoulderWaveOk = zohalBoulderWaveShader.loadFromFile(
+        "./assets/shaders/zohal_boulder_wave.frag", sf::Shader::Type::Fragment);
+    if (zohalBoulderWaveOk) {
+        zohalBoulderWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        zohalBoulderWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        zohalBoulderWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        zohalBoulderWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Boulder::WAVE_CENTER_CAP; ++i) {
+            zohalBoulderWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            zohalBoulderWaveShader.setUniform(
+                ("age" + std::to_string(i)).c_str(), 0.f);
+            zohalBoulderWaveShader.setUniform(
+                ("mode" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindZohalBoulderWaves = [&](sf::Shader& shader, const Cave::Map& m, int offset) {
+        const auto& waves = m.zohalBoulderWaveFx();
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Boulder::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Boulder::WAVE_CENTER_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), w.age);
+                shader.setUniform(("mode" + std::to_string(i)).c_str(),
+                    static_cast<float>(w.mode));
+            }
+            else {
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), 0.f);
+                shader.setUniform(("mode" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
+    sf::Shader puppeteerWaveShader;
+    bool puppeteerWaveOk = puppeteerWaveShader.loadFromFile(
+        "./assets/shaders/puppeteer_wave.frag", sf::Shader::Type::Fragment);
+    if (puppeteerWaveOk) {
+        puppeteerWaveShader.setUniform("time", 0.f);
+        puppeteerWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        puppeteerWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        puppeteerWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        puppeteerWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Puppeteer::WAVE_CENTER_CAP; ++i) {
+            puppeteerWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(),
+                sf::Glsl::Vec2{ 0.f, 0.f });
+        }
+    }
+
+    auto bindPuppeteerWaveCenters = [&](sf::Shader& shader, const Cave::Map& m, int offset) {
+        const auto& centers = m.puppeteerWaveCenters();
+        const int total = static_cast<int>(centers.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Puppeteer::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Puppeteer::WAVE_CENTER_CAP; ++i) {
+            const sf::Vector2f c = (i < n)
+                ? centers[static_cast<size_t>(offset + i)]
+                : sf::Vector2f{ 0.f, 0.f };
+            shader.setUniform(
+                ("center" + std::to_string(i)).c_str(),
+                sf::Glsl::Vec2{ c.x, c.y });
+        }
+    };
+
+    sf::Shader quasarBeamWaveShader;
+    bool quasarBeamWaveOk = quasarBeamWaveShader.loadFromFile(
+        "./assets/shaders/quasar_beam_wave.frag", sf::Shader::Type::Fragment);
+    if (quasarBeamWaveOk) {
+        quasarBeamWaveShader.setUniform("time", 0.f);
+        quasarBeamWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        quasarBeamWaveShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        quasarBeamWaveShader.setUniform("rtSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        quasarBeamWaveShader.setUniform("beamCount", 0);
+        for (int i = 0; i < Cave::Entity::Quasar::WAVE_BEAM_CAP; ++i) {
+            quasarBeamWaveShader.setUniform(
+                ("origin" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            quasarBeamWaveShader.setUniform(
+                ("dir" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            quasarBeamWaveShader.setUniform(
+                ("len" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindQuasarBeamWaves = [&](sf::Shader& shader, const Cave::Map& m, int offset) {
+        const auto& waves = m.quasarBeamWaves();
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Quasar::WAVE_BEAM_CAP);
+        shader.setUniform("beamCount", n);
+        for (int i = 0; i < Cave::Entity::Quasar::WAVE_BEAM_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("origin" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("dir" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.dir.x, w.dir.y });
+                shader.setUniform(("len" + std::to_string(i)).c_str(), w.length);
+            }
+            else {
+                shader.setUniform(("origin" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("dir" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("len" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
     // View that maps the virtual screen (640x480) to fill the entire window.
     auto makeWindowView = [&]() -> sf::View {
         return sf::View(sf::FloatRect(sf::Vector2f(0.f, 0.f),
@@ -741,11 +990,12 @@ void Game::mainGameLoop() {
 
     while (window.isOpen())
     {
+        const bool survivalMenuOpen = m_survivalMode && survivalMenu.visible();
         inputSystem.setIgnoreWasd(
             m_gameState == GameState::MainMenu || m_gameIsPaused || m_quitConfirmOpen
-            || inventoryMenu.isOpen());
+            || inventoryMenu.isOpen() || survivalMenuOpen);
 
-        if (showtrigger) {
+        if (showtrigger && !m_survivalMode) {
             showtrigger = false;
             showProps = !showProps;
             if (showProps) {
@@ -772,11 +1022,11 @@ void Game::mainGameLoop() {
 #endif
             }
 
-            if (showProps) {
+            if (showProps || survivalImGuiInit) {
                 if (!event) continue;
                 ImGui::SFML::ProcessEvent(window, *event);
             }
-            else {
+            if (!showProps && !survivalMenuOpen) {
                 inputSystem.handleEvent(event.value());
                 if (const auto* text = event->getIf<sf::Event::TextEntered>())
                     handleTextInput(text->unicode);
@@ -784,6 +1034,8 @@ void Game::mainGameLoop() {
 
             if (event->is<sf::Event::Closed>())
             {
+                if (m_survivalMode && survivalWorld && caveActive)
+                    survivalWorld->save(map, this);
                 window.close();
             }
 
@@ -798,13 +1050,14 @@ void Game::mainGameLoop() {
 #else
         const bool acceptInput = shouldAcceptGameplayInput(window);
 #endif
-        if (showProps) ImGui::SFML::Update(window, deltaClock.restart());
 
         if (acceptInput) {
             (void)window.setActive(true);
         }
 
         if (m_closeWindow) {
+            if (m_survivalMode && survivalWorld && caveActive)
+                survivalWorld->save(map, this);
 #ifdef _WIN32
             if (m_editorMode) {
                 // Let the parent editor reclaim focus immediately on quit.
@@ -817,9 +1070,53 @@ void Game::mainGameLoop() {
                 break;
         }
 
-        window.setMouseCursorVisible(showProps || !acceptInput);
+        window.setMouseCursorVisible(showProps || survivalMenuOpen || !acceptInput);
+
+        if (showProps || survivalImGuiInit)
+            ImGui::SFML::Update(window, deltaClock.restart());
 
         if (showProps) Cave::editCaveProperties(window, m_caveProperties, getCaveProperties(), map.getDiamondCount(), showtrigger);
+
+        if (m_survivalMode && survivalMenu.visible()) {
+            const Survival::MenuAction action = survivalMenu.update();
+            if (action == Survival::MenuAction::Exit) {
+                sendSignal(GameSignal::ExitGame);
+            }
+            else if (action == Survival::MenuAction::Play) {
+                sendSignal(GameSignal::StopMusic);
+                survivalWorld = std::make_unique<Survival::World>(Survival::World::makeNewSlotPath());
+                survivalWorld->startNew(map, this);
+                camera.setBounds(map.getCameraBounds());
+                camera.setCentre(map.getCameraStartLocation());
+                cameraOffset = { 0, 0 };
+                survivalMenu.setVisible(false);
+                m_caveActive = true;
+                m_revealCaveHUD = true;
+                m_gameState = GameState::CavePlay;
+            }
+            else if (action == Survival::MenuAction::Load) {
+                const auto path = Survival::World::defaultSavesRoot() / survivalMenu.selectedSlot();
+                auto world = std::make_unique<Survival::World>(path);
+                if (world->load(map, this)) {
+                    sendSignal(GameSignal::StopMusic);
+                    survivalWorld = std::move(world);
+                    camera.setBounds(map.getCameraBounds());
+                    camera.setCentre(map.getCameraStartLocation());
+                    cameraOffset = { 0, 0 };
+                    survivalMenu.setVisible(false);
+                    m_caveActive = true;
+                    m_revealCaveHUD = true;
+                    m_gameState = GameState::CavePlay;
+                }
+            }
+        }
+
+        if (m_survivalMode && markedAsExitedFromCave()) {
+            survivalMenu.refreshSlots();
+            survivalMenu.setVisible(true);
+            m_gameState = GameState::MainMenu;
+            sendSignal(GameSignal::StartMusic);
+        }
 
         // ---- Fixed 64 Hz logic / uncapped (vsync) render ----
         float frameSec = loopClock.restart().asSeconds();
@@ -887,7 +1184,8 @@ void Game::mainGameLoop() {
                 }
             }
 
-            setCaveCount(static_cast<int>(caveManager.numCaves(getCaveFileIndex())));
+            if (!m_survivalMode)
+                setCaveCount(static_cast<int>(caveManager.numCaves(getCaveFileIndex())));
 
             if (caveActive) {
                 map.update(camera);
@@ -896,11 +1194,25 @@ void Game::mainGameLoop() {
                     && !onMainMenu()
                     && !isGameOver()
                     && !isGameCompleted()) {
-                    caveManager.startCave(getCaveFileIndex(), getCaveNumber(), &m_caveProperties, &map);
-                    map.prepareForPlay();
+                    if (m_survivalMode && survivalWorld) {
+                        survivalWorld->respawn(map, this);
+                    }
+                    else {
+                        caveManager.startCave(getCaveFileIndex(), getCaveNumber(), &m_caveProperties, &map);
+                        map.prepareForPlay();
+                    }
                     camera.setBounds(map.getCameraBounds());
                     if (map.resetCameraPosition()) camera.setCentre(map.getCameraStartLocation());
                     cameraOffset = { 0, 0 };
+                }
+                if (m_survivalMode && survivalWorld
+                    && m_gameState == GameState::CavePlay
+                    && !m_gameIsPaused
+                    && !m_quitConfirmOpen) {
+                    const sf::Vector2f streamShift = survivalWorld->updateStreaming(map, this);
+                    // In-place shift keeps map size; only translate the camera (no setBounds reclamp).
+                    if (streamShift.x != 0.f || streamShift.y != 0.f)
+                        camera.setCentre(camera.getCenter() + streamShift);
                 }
                 cameraTarget = map.updateCameraLocation(camera, cameraOffset);
                 if (m_freeCamera) {
@@ -916,7 +1228,8 @@ void Game::mainGameLoop() {
             levelPanel.update(camera);
             inventoryMenu.update(camera, map, caveActive);
             pauseMenu.update(camera);
-            mainMenu.update();
+            if (!m_survivalMode)
+                mainMenu.update();
 
             const bool waiting = isMultiplayer() && m_net.waitingForTick();
             if (m_gameState != GameState::CavePlay || m_gameIsPaused || m_quitConfirmOpen)
@@ -927,9 +1240,11 @@ void Game::mainGameLoop() {
             inputSystem.update();
 
             if (m_revealCaveHUD && !revealCaveHUD) {
-                caveManager.startCave(getCaveFileIndex(), getCaveNumber(), &m_caveProperties, &map);
-                map.prepareForPlay();
-                camera.setBounds(map.getCameraBounds());
+                if (!m_survivalMode) {
+                    caveManager.startCave(getCaveFileIndex(), getCaveNumber(), &m_caveProperties, &map);
+                    map.prepareForPlay();
+                    camera.setBounds(map.getCameraBounds());
+                }
                 revealCaveHUD = true;
                 if (m_editorMode) levelPanel.revealInstant();
                 else              levelPanel.reveal();
@@ -950,6 +1265,8 @@ void Game::mainGameLoop() {
             }
 
             if ((!m_caveActive && caveActive)) {
+                if (m_survivalMode && survivalWorld)
+                    survivalWorld->save(map, this);
                 map.abortToMenu();
                 camera.setCentre({ 0, 0 });
                 caveActive = false;
@@ -976,9 +1293,90 @@ void Game::mainGameLoop() {
                 { static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) }));
             const float fxTime = static_cast<float>(globalCounter) * 0.14f;
             const bool wantLiquidWave = waterWaveOk && map.hasLiquidWaveFx();
+            const bool wantNebulaWave = nebulaWaveOk && map.hasNebulaWaveFx();
+            const bool wantElixirWave = elixirWaveOk && map.hasElixirWaveFx();
             const bool wantAgentWave = agentWaveOk && map.hasAgentWaveFx();
+            const bool wantSentinelWave = sentinelWaveOk && map.hasSentinelWaveFx();
+            const bool wantZohalBoulderWave = zohalBoulderWaveOk && map.hasZohalBoulderWaveFx();
+            const bool wantPuppeteerWave = puppeteerWaveOk && map.hasPuppeteerWaveFx();
+            const bool wantQuasarBeamWave = quasarBeamWaveOk && map.hasQuasarBeamWaveFx();
 
-            // Water caustic/distort + lava distort-only wave (cave preview, before HUD).
+            // Nebula continuous yellow/magenta/cyan interference over diggable nebula tiles.
+            if (wantNebulaWave) {
+                nebulaMaskRt.setView(camera.view());
+                nebulaMaskRt.clear(sf::Color::Black);
+                map.drawNebulaMask(nebulaMaskRt);
+                nebulaMaskRt.display();
+
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    nebulaWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    nebulaWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                {
+                    const bool fixed = getGameOptions().fixedColours;
+                    nebulaWaveShader.setUniform("tint", fixed
+                        ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                        : sf::Glsl::Vec3{
+                            static_cast<float>(std::clamp(getHue(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(getSat(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(getLum(), 0, 200)) / 200.f,
+                        });
+                }
+                nebulaWaveShader.setUniform("time", fxTime);
+                nebulaWaveShader.setUniform("nebulaMask", nebulaMaskRt.getTexture());
+
+                rt.display();
+                parasiteColorRt.setView(screenView);
+                parasiteColorRt.clear(sf::Color::Black);
+                parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &nebulaWaveShader);
+                parasiteColorRt.display();
+
+                rt.setView(screenView);
+                rt.clear(sf::Color::Black);
+                rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+            }
+
+            // Elixir continuous pink/yellow/cyan/green saturated interference.
+            // Runs before water so waterlogged Souls keep water tint/effects on top.
+            if (wantElixirWave) {
+                elixirMaskRt.setView(camera.view());
+                elixirMaskRt.clear(sf::Color::Black);
+                map.drawElixirMask(elixirMaskRt);
+                elixirMaskRt.display();
+
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                {
+                    const bool fixed = getGameOptions().fixedColours;
+                    elixirWaveShader.setUniform("tint", fixed
+                        ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                        : sf::Glsl::Vec3{
+                            static_cast<float>(std::clamp(getHue(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(getSat(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(getLum(), 0, 200)) / 200.f,
+                        });
+                }
+                elixirWaveShader.setUniform("time", fxTime);
+                elixirWaveShader.setUniform("elixirMask", elixirMaskRt.getTexture());
+
+                rt.display();
+                parasiteColorRt.setView(screenView);
+                parasiteColorRt.clear(sf::Color::Black);
+                parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &elixirWaveShader);
+                parasiteColorRt.display();
+
+                rt.setView(screenView);
+                rt.clear(sf::Color::Black);
+                rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+            }
+
+            // Water caustic/distort + lava distort-only wave (above elixir filter).
             if (wantLiquidWave) {
                 waterMaskRt.setView(camera.view());
                 waterMaskRt.clear(sf::Color::Black);
@@ -1055,6 +1453,156 @@ void Game::mainGameLoop() {
                 }
             }
 
+            // Sentinel protect: single expanding square with yellow tint.
+            if (wantSentinelWave) {
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    sentinelWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    sentinelWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+
+                const int waveTotal = static_cast<int>(map.sentinelWaveFx().size());
+                bool resultInRt = true;
+                for (int offset = 0; offset < waveTotal;
+                    offset += Cave::Entity::Sentinel::WAVE_CENTER_CAP) {
+                    bindSentinelWaves(sentinelWaveShader, map, offset);
+                    if (resultInRt) {
+                        rt.display();
+                        parasiteColorRt.setView(screenView);
+                        parasiteColorRt.clear(sf::Color::Black);
+                        parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &sentinelWaveShader);
+                        parasiteColorRt.display();
+                        resultInRt = false;
+                    }
+                    else {
+                        rt.setView(screenView);
+                        rt.clear(sf::Color::Black);
+                        rt.draw(sf::Sprite(parasiteColorRt.getTexture()), &sentinelWaveShader);
+                        rt.display();
+                        resultInRt = true;
+                    }
+                }
+                if (!resultInRt) {
+                    rt.setView(screenView);
+                    rt.clear(sf::Color::Black);
+                    rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+                }
+            }
+
+            // Zohal-laid boulder: circular center-out distort that fades in ~1s.
+            if (wantZohalBoulderWave) {
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    zohalBoulderWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    zohalBoulderWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+
+                const int waveTotal = static_cast<int>(map.zohalBoulderWaveFx().size());
+                bool resultInRt = true;
+                for (int offset = 0; offset < waveTotal;
+                    offset += Cave::Entity::Boulder::WAVE_CENTER_CAP) {
+                    bindZohalBoulderWaves(zohalBoulderWaveShader, map, offset);
+                    if (resultInRt) {
+                        rt.display();
+                        parasiteColorRt.setView(screenView);
+                        parasiteColorRt.clear(sf::Color::Black);
+                        parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &zohalBoulderWaveShader);
+                        parasiteColorRt.display();
+                        resultInRt = false;
+                    }
+                    else {
+                        rt.setView(screenView);
+                        rt.clear(sf::Color::Black);
+                        rt.draw(sf::Sprite(parasiteColorRt.getTexture()), &zohalBoulderWaveShader);
+                        rt.display();
+                        resultInRt = true;
+                    }
+                }
+                if (!resultInRt) {
+                    rt.setView(screenView);
+                    rt.clear(sf::Color::Black);
+                    rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+                }
+            }
+
+            // Puppeteer possess: per-tile rings expanding from each centre.
+            if (wantPuppeteerWave) {
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    puppeteerWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    puppeteerWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                puppeteerWaveShader.setUniform("time", fxTime);
+
+                const int centerTotal = static_cast<int>(map.puppeteerWaveCenters().size());
+                bool resultInRt = true;
+                for (int offset = 0; offset < centerTotal;
+                    offset += Cave::Entity::Puppeteer::WAVE_CENTER_CAP) {
+                    bindPuppeteerWaveCenters(puppeteerWaveShader, map, offset);
+                    if (resultInRt) {
+                        rt.display();
+                        parasiteColorRt.setView(screenView);
+                        parasiteColorRt.clear(sf::Color::Black);
+                        parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &puppeteerWaveShader);
+                        parasiteColorRt.display();
+                        resultInRt = false;
+                    }
+                    else {
+                        rt.setView(screenView);
+                        rt.clear(sf::Color::Black);
+                        rt.draw(sf::Sprite(parasiteColorRt.getTexture()), &puppeteerWaveShader);
+                        rt.display();
+                        resultInRt = true;
+                    }
+                }
+                if (!resultInRt) {
+                    rt.setView(screenView);
+                    rt.clear(sf::Color::Black);
+                    rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+                }
+            }
+
+            // Quasar beam: directional crests traveling origin → tip.
+            if (wantQuasarBeamWave) {
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    quasarBeamWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    quasarBeamWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                quasarBeamWaveShader.setUniform("time", fxTime);
+
+                const int beamTotal = static_cast<int>(map.quasarBeamWaves().size());
+                bool resultInRt = true;
+                for (int offset = 0; offset < beamTotal;
+                    offset += Cave::Entity::Quasar::WAVE_BEAM_CAP) {
+                    bindQuasarBeamWaves(quasarBeamWaveShader, map, offset);
+                    if (resultInRt) {
+                        rt.display();
+                        parasiteColorRt.setView(screenView);
+                        parasiteColorRt.clear(sf::Color::Black);
+                        parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &quasarBeamWaveShader);
+                        parasiteColorRt.display();
+                        resultInRt = false;
+                    }
+                    else {
+                        rt.setView(screenView);
+                        rt.clear(sf::Color::Black);
+                        rt.draw(sf::Sprite(parasiteColorRt.getTexture()), &quasarBeamWaveShader);
+                        rt.display();
+                        resultInRt = true;
+                    }
+                }
+                if (!resultInRt) {
+                    rt.setView(screenView);
+                    rt.clear(sf::Color::Black);
+                    rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+                }
+            }
+
             // Color blend + wave wobble only on the cave preview (not HUD / pause / menus).
             if (parasiteView && colorBlendOk) {
                 const bool fixed = getGameOptions().fixedColours;
@@ -1094,6 +1642,14 @@ void Game::mainGameLoop() {
             rt.draw(cameraCenter);
         }
 
+        if (m_survivalMode && caveActive && survivalWorld) {
+            const sf::Vector2i coords = survivalWorld->playerDisplayCoords(map);
+            jimPositionDisplay.update(camera, "",
+                { static_cast<float>(coords.x), static_cast<float>(coords.y) }, -25.f);
+            // No tint.frag — solid rect + font text must not run the tile shader (AV).
+            rt.draw(jimPositionDisplay);
+        }
+
         if (developerMode() && (cameraOffset.x != 0 || cameraOffset.y != 0)) {
             cameraPositionDisplay.update(camera, "Camera", { camera.getCenter().x, camera.getCenter().y }, 16.0);
             cameraOffsetDisplay.update(camera, "Offset", { cameraOffset.x, cameraOffset.y }, 35.0);
@@ -1107,7 +1663,7 @@ void Game::mainGameLoop() {
                 rt.draw(cameraCenter);
             }
         }
-        if (!caveActive) rt.draw(mainMenu, shaderManager.defaultShader());
+        if (!caveActive && !m_survivalMode) rt.draw(mainMenu, shaderManager.defaultShader());
 
         // Inventory draws its own chrome without tint.frag (outline/bg/numbers).
         rt.draw(inventoryMenu, shaderManager.defaultShader());
@@ -1118,7 +1674,7 @@ void Game::mainGameLoop() {
 
         Utils::presentPrescaled(window, rt, SCREEN_WIDTH, SCREEN_HEIGHT, presentShaderPtr,
             false, presentTarget, &presentMidRt);
-        if (showProps) ImGui::SFML::Render(window);
+        if (showProps || survivalImGuiInit) ImGui::SFML::Render(window);
         window.display();
 
         if (!windowShown) {
@@ -1134,6 +1690,9 @@ void Game::mainGameLoop() {
             windowShown = true;
         }
     }
+
+    if (survivalImGuiInit)
+        ImGui::SFML::Shutdown();
 
 #ifdef _WIN32
     LockSetForegroundWindow(LSFW_UNLOCK);

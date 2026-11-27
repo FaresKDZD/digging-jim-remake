@@ -7,7 +7,8 @@ namespace Cave::Entity {
     /**
      * @class Gravel
      * @brief Compact dirt variant. Jim digs it by pushing for DIG_TICKS (0.25s);
-     * dig progress and break overlay persist if he stops mid-dig.
+     * dig progress and break overlay persist if he stops mid-dig. Walk-dig steps
+     * into the cell like dirt; Space-dig clears it in place without entering.
      */
     class Gravel : public Base {
     public:

@@ -155,6 +155,29 @@ Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 	case 153: return Cave::Entity::Rose(Cave::Entity::Direction::RIGHT);
 	case 154: return Cave::Entity::Rose(Cave::Entity::Direction::LEFT);
 	case 155: return Cave::Entity::Rose(Cave::Entity::Direction::DOWN);
+	case 156: return Cave::Entity::Puppeteer();
+	case 157: return Cave::Entity::Squipus();
+	case 158: return Cave::Entity::Buildit();
+	case 159: return Cave::Entity::Patrol();
+	case 160: return Cave::Entity::Quasar();
+	case 161: return Cave::Entity::Sentinel();
+	case 162: return Cave::Entity::Viro();
+	case 163: return Cave::Entity::Shelled();
+	case 164: return Cave::Entity::Shelled::bare();
+	case 165: return Cave::Entity::Snow();
+	case 166: return Cave::Entity::SnowBoulder();
+	case 167: return Cave::Entity::Yeti();
+	case 168: return Cave::Entity::Sleeper();
+	case 169: return Cave::Entity::SnowStorm();
+	case 170: return Cave::Entity::Nebula();
+	case 171: return Cave::Entity::NebulaRegen();
+	case 172: return Cave::Entity::Elixir();
+	case 173: return Cave::Entity::Soul();
+	case 174: return Cave::Entity::Funnel();
+	case 175: return Cave::Entity::FunnelCrazed();
+	case 176: return Cave::Entity::Mesmer();
+	case 177: return Cave::Entity::Paragon();
+	case 178: return Cave::Entity::Zohal();
 	default:
 		return Cave::Entity::Space();
 	}
@@ -162,4 +185,214 @@ Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 
 bool Cave::Data::isStartDoor(const char& tile) {
 	return tile == 13;
+}
+
+unsigned char Cave::Data::getTileId(Cave::Entity::Type type) {
+	using T = Cave::Entity::Type;
+	switch (type) {
+	case T::Space: return 0;
+	case T::Dirt: return 1;
+	case T::Boulder: return 2;
+	case T::Diamond: return 3;
+	case T::Wall: return 4;
+	case T::SolidWall: return 5;
+	case T::Protozo: return 7;
+	case T::CaveGull: return 8;
+	case T::Amoeba: return 9;
+	case T::MagicWallActive:
+	case T::MagicWallInactive:
+	case T::MagicWallUsed: return 12;
+	case T::StartDoor:
+	case T::StartDoorOpen: return 13;
+	case T::ExitDoor:
+	case T::ExitDoorOpen:
+	case T::ExitDoorOpening:
+	case T::ExitDoorComplete:
+	case T::ExitDoorFinished: return 14;
+	case T::HorizontalWall:
+	case T::HorizontalWallPlaceholder: return 15;
+	case T::Detonator:
+	case T::DetonatorTriggered:
+	case T::DetonatorUsed: return 16;
+	case T::TNT: return 17;
+	case T::Bomb: return 18;
+	case T::TubeHorizontal:
+	case T::SolidTubeHorizontal: return 19;
+	case T::TubeVertical:
+	case T::SolidTubeVertical: return 20;
+	case T::TubeCross: return 21;
+	case T::TubeRight:
+	case T::SolidTubeRight: return 22;
+	case T::TubeLeft:
+	case T::SolidTubeLeft: return 23;
+	case T::TubeUp:
+	case T::SolidTubeUp: return 24;
+	case T::TubeDown:
+	case T::SolidTubeDown: return 25;
+	case T::FragileDiamond:
+	case T::BreakingFragileDiamond: return 26;
+	case T::Eater: return 27;
+	case T::Aggressor: return 28;
+	case T::VerticalWall:
+	case T::VerticalWallPlaceholder: return 30;
+	case T::Plasma: return 31;
+	case T::Cilia: return 32;
+	case T::Ore:
+	case T::OreTransformation: return 33;
+	case T::Spinner: return 34;
+	case T::BoulderEater: return 35;
+	case T::Tetrapus: return 36;
+	case T::Binocule: return 37;
+	case T::Creep: return 38;
+	case T::Sludg: return 39;
+	case T::SaturatedSludg: return 40;
+	case T::Glutton: return 41;
+	case T::HollowDiamond: return 42;
+	case T::TimeBomb: return 43;
+	case T::Pyram: return 44;
+	case T::Ruby: return 45;
+	case T::MagicBoulder: return 46;
+	case T::Puffer:
+	case T::PufferBody: return 47;
+	case T::Blob: return 48;
+	case T::Portal: return 49;
+	case T::Mole: return 50;
+	case T::Fan: return 51;
+	case T::God: return 52;
+	case T::Charger:
+	case T::ChargerBody: return 53;
+	case T::Well: return 54;
+	case T::Chum: return 55;
+	case T::GallopQueen: return 56;
+	case T::GallopEgg:
+	case T::GallopEggPop: return 57;
+	case T::Gallop: return 58;
+	case T::PegulNormo: return 59;
+	case T::PegulFatto: return 60;
+	case T::PegulTallo: return 61;
+	case T::PegulBieye: return 62;
+	case T::PegulTrieye: return 63;
+	case T::Fusion1: return 64;
+	case T::Fusion2: return 65;
+	case T::Fusion3: return 66;
+	case T::Fusion4: return 67;
+	case T::Gate: return 68;
+	case T::Fusion5: return 70;
+	case T::Chaos: return 71;
+	case T::JimlinShipInactive:
+	case T::JimlinShipActive: return 72;
+	case T::Jimlin1: return 73;
+	case T::Jimlin2: return 74;
+	case T::Jimlin3: return 75;
+	case T::JimlinBlock: return 76;
+	case T::Jimlin4: return 77;
+	case T::JimlinKing: return 78;
+	case T::PrivateGate: return 79;
+	case T::VaultButton: return 80;
+	case T::KingShipInactive:
+	case T::KingShipActive: return 81;
+	case T::Singularity: return 82;
+	case T::Ostia: return 83;
+	case T::Murus: return 84;
+	case T::Tera: return 85;
+	case T::Vitus: return 86;
+	case T::Adama: return 87;
+	case T::Terminus: return 88;
+	case T::Initia: return 89;
+	case T::Nihilus: return 90;
+	case T::JimlinDock: return 91;
+	case T::Magma: return 92;
+	case T::HotBoulder:
+	case T::HotBoulderCracked: return 93;
+	case T::Lava: return 94;
+	case T::Pyrozo: return 95;
+	case T::Hellgull: return 96;
+	case T::Charia: return 97;
+	case T::PyrozoExtinguished: return 98;
+	case T::ObsidianWall: return 99;
+	case T::ObsidianWallCracked: return 100;
+	case T::Worm: return 101;
+	case T::WormBody: return 102;
+	case T::HotBoulderEater: return 103;
+	case T::Pyrobe: return 104;
+	case T::Predator: return 105;
+	case T::Plankton: return 106;
+	case T::Macow: return 107;
+	case T::MacowEgg:
+	case T::MacowEggHatch: return 108;
+	case T::Moss: return 109;
+	case T::MacowEggCook:
+	case T::MacowEggCooked: return 110;
+	case T::Caterpillar:
+	case T::CaterpillarChrysalize: return 111;
+	case T::Butterfly:
+	case T::ButterflyRelease: return 112;
+	case T::Chrysalis: return 113;
+	case T::Jelly: return 114;
+	case T::MossyBoulder: return 115;
+	case T::TrapEmpty: return 116;
+	case T::TrapFull:
+	case T::TrapFilling:
+	case T::TrapOpen: return 117;
+	case T::Mimic:
+	case T::MimicTurn: return 118;
+	case T::Shade: return 119;
+	case T::Grouper: return 120;
+	case T::Genom: return 121;
+	case T::Landmine: return 122;
+	case T::GenomEgg: return 123;
+	case T::Compressor: return 124;
+	case T::HiveMatriarch: return 125;
+	case T::HiveLarva: return 126;
+	case T::HiveWall: return 127;
+	case T::HiveMatriarchWall: return 128;
+	case T::HiveNurseryWall: return 129;
+	case T::HiveServant: return 130;
+	case T::HiveCollector: return 131;
+	case T::HiveHunter: return 132;
+	case T::HiveBuilder: return 133;
+	case T::HiveGuard: return 134;
+	case T::HiveDigger: return 135;
+	case T::HiveStorageWall: return 136;
+	case T::HiveLivingWall: return 137;
+	case T::Water: return 138;
+	case T::Fish: return 139;
+	case T::Coral: return 140;
+	case T::CoralBud: return 141;
+	case T::Parasite: return 142;
+	case T::Lock: return 143;
+	case T::Key: return 144;
+	case T::Gravel: return 145;
+	case T::Spinel: return 146;
+	case T::Hourglass: return 147;
+	case T::Emerald: return 148;
+	case T::Lapis: return 149;
+	case T::Agent: return 150;
+	case T::Rose: return 151;
+	case T::RoseFly: return 152;
+	case T::Puppeteer: return 156;
+	case T::Squipus: return 157;
+	case T::Buildit: return 158;
+	case T::Patrol: return 159;
+	case T::Quasar: return 160;
+	case T::Sentinel: return 161;
+	case T::Viro: return 162;
+	case T::Shelled: return 163;
+	case T::Snow: return 165;
+	case T::SnowBoulder: return 166;
+	case T::Yeti: return 167;
+	case T::Sleeper: return 168;
+	case T::SnowStorm: return 169;
+	case T::Nebula: return 170;
+	case T::NebulaRegen: return 171;
+	case T::Elixir: return 172;
+	case T::Soul: return 173;
+	case T::Funnel: return 174;
+	case T::FunnelCrazed: return 175;
+	case T::Mesmer: return 176;
+	case T::Paragon: return 177;
+	case T::Zohal: return 178;
+	default:
+		return 0; // Jim, explosions, fire, etc.
+	}
 }

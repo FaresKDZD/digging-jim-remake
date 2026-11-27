@@ -25,6 +25,9 @@ namespace Image {
         /// @brief Transparent fire overlay strip (8×32) for Jim magma overheat.
         CaveFireOverlay,
 
+        /// @brief Transparent freeze overlay strip (4×32) for Jim snow dig freeze.
+        CaveFreezeOverlay,
+
         /// @brief Gravel dig break overlay strip (2×32).
         CaveBreakOverlay,
 

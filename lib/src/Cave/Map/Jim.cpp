@@ -1,7 +1,11 @@
 #include "Cave/Map/Map.h"
 #include "Cave/Entity/Jim.h"
 #include "Cave/Entity/Magma.h"
+#include "Cave/Entity/Snow.h"
+#include "Cave/Entity/SnowBoulder.h"
+#include "Cave/Entity/Genom.h"
 #include <algorithm>
+#include <cmath>
 
 int Cave::Map::inventoryCount(Cave::Entity::Type type) const {
 	using T = Cave::Entity::Type;
@@ -9,6 +13,7 @@ int Cave::Map::inventoryCount(Cave::Entity::Type type) const {
 	case T::HollowDiamond:  return m_hollowCarried;
 	case T::TimeBomb:       return m_timeBombsCarried;
 	case T::Landmine:       return m_landminesCarried;
+	case T::Buildit:        return m_builditsCarried;
 	case T::Key:            return m_keysCarried;
 	case T::MacowEgg:       return m_macowEggsCarried;
 	case T::MacowEggCooked: return m_macowCookedEggsCarried;
@@ -19,16 +24,7 @@ int Cave::Map::inventoryCount(Cave::Entity::Type type) const {
 }
 
 int Cave::Map::inventoryCount(const InventorySlot& slot) const {
-	using T = Cave::Entity::Type;
-	if (slot.type == T::TrapFull) {
-		int n = 0;
-		for (const FullTrapPayload& p : m_fullTrapsCarried) {
-			if (p.monsterType == slot.trapMonster && p.look == slot.trapLook)
-				++n;
-		}
-		return n;
-	}
-	return inventoryCount(slot.type);
+	return slot.count;
 }
 
 void Cave::Map::setInventorySelectedIndex(int index) {
@@ -52,6 +48,63 @@ Cave::Entity::Type Cave::Map::inventorySelectedType() const {
 	return inventorySelectedSlot().type;
 }
 
+bool Cave::Map::inventoryStacksMergeable(const InventorySlot& a, const InventorySlot& b) {
+	if (a.type != b.type) return false;
+	// Full traps stay split by contained monster/look; everything else merges by type.
+	if (a.type == Cave::Entity::Type::TrapFull)
+		return a.sameKind(b);
+	return true;
+}
+
+void Cave::Map::consolidateInventoryStacks() {
+	if (m_inventoryOrder.size() < 2) return;
+
+	const int keepIdx = std::clamp(
+		m_inventorySelected, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
+	InventorySlot keepKind = m_inventoryOrder[static_cast<size_t>(keepIdx)];
+
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		while (m_inventoryOrder[static_cast<size_t>(i)].count < InventorySlot::STACK_MAX) {
+			int donor = -1;
+			for (int j = i + 1; j < static_cast<int>(m_inventoryOrder.size()); ++j) {
+				if (inventoryStacksMergeable(
+						m_inventoryOrder[static_cast<size_t>(i)],
+						m_inventoryOrder[static_cast<size_t>(j)])) {
+					donor = j;
+					break;
+				}
+			}
+			if (donor < 0) break;
+
+			InventorySlot& dst = m_inventoryOrder[static_cast<size_t>(i)];
+			InventorySlot& src = m_inventoryOrder[static_cast<size_t>(donor)];
+			const int room = InventorySlot::STACK_MAX - dst.count;
+			const int moved = std::min(room, src.count);
+			dst.count += moved;
+			src.count -= moved;
+			if (src.count <= 0)
+				m_inventoryOrder.erase(m_inventoryOrder.begin() + donor);
+		}
+	}
+
+	// Keep selection on the same kind after merges/erases.
+	int newSelected = 0;
+	bool found = false;
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		if (inventoryStacksMergeable(m_inventoryOrder[static_cast<size_t>(i)], keepKind)) {
+			newSelected = i;
+			found = true;
+			break;
+		}
+	}
+	if (!m_inventoryOrder.empty())
+		m_inventorySelected = found
+			? newSelected
+			: std::clamp(keepIdx, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
+	else
+		m_inventorySelected = 0;
+}
+
 void Cave::Map::noteInventoryCollect(Cave::Entity::Type type) {
 	using T = Cave::Entity::Type;
 	switch (type) {
@@ -66,52 +119,103 @@ void Cave::Map::noteInventoryCollect(Cave::Entity::Type type) {
 	default:
 		return;
 	}
-	const InventorySlot slot{ type, 0, 0 };
-	for (const InventorySlot& existing : m_inventoryOrder) {
-		if (existing == slot) return;
+	consolidateInventoryStacks();
+	// Fill the oldest incomplete stack of this type before opening a new one.
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		InventorySlot& existing = m_inventoryOrder[static_cast<size_t>(i)];
+		if (existing.type == type && existing.count < InventorySlot::STACK_MAX) {
+			existing.count++;
+			return;
+		}
 	}
-	m_inventoryOrder.push_back(slot);
+	m_inventoryOrder.push_back(InventorySlot{ type, 0, 0, 1 });
+	if (m_inventoryOrder.size() == 1)
+		m_inventorySelected = 0;
+}
+
+void Cave::Map::noteInventoryCollectBuildit(int variant) {
+	using B = Cave::Entity::Buildit;
+	const int frame = B::frameOf(variant);
+	consolidateInventoryStacks();
+	// Fill any incomplete Buildit stack first (variant does not split stacks).
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		InventorySlot& existing = m_inventoryOrder[static_cast<size_t>(i)];
+		if (existing.type == Cave::Entity::Type::Buildit
+			&& existing.count < InventorySlot::STACK_MAX) {
+			existing.count++;
+			return;
+		}
+	}
+	m_inventoryOrder.push_back(InventorySlot{
+		Cave::Entity::Type::Buildit, 0, frame, 1 });
 	if (m_inventoryOrder.size() == 1)
 		m_inventorySelected = 0;
 }
 
 void Cave::Map::noteInventoryCollectTrap(const FullTrapPayload& payload) {
-	const InventorySlot slot{
+	const InventorySlot kind{
 		Cave::Entity::Type::TrapFull,
 		payload.monsterType,
-		payload.look
+		payload.look,
+		0
 	};
-	for (const InventorySlot& existing : m_inventoryOrder) {
-		if (existing == slot) return;
+	consolidateInventoryStacks();
+	// Fill the oldest incomplete matching trap stack before opening a new one.
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		InventorySlot& existing = m_inventoryOrder[static_cast<size_t>(i)];
+		if (existing.sameKind(kind) && existing.count < InventorySlot::STACK_MAX) {
+			existing.count++;
+			return;
+		}
 	}
-	m_inventoryOrder.push_back(slot);
+	m_inventoryOrder.push_back(InventorySlot{
+		Cave::Entity::Type::TrapFull,
+		payload.monsterType,
+		payload.look,
+		1
+	});
 	if (m_inventoryOrder.size() == 1)
 		m_inventorySelected = 0;
 }
 
 void Cave::Map::pruneInventoryOrder() {
-	const InventorySlot keep = inventorySelectedSlot();
+	if (m_inventoryOrder.empty()) {
+		m_inventorySelected = 0;
+		return;
+	}
+	const int keepIdx = std::clamp(
+		m_inventorySelected, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
 	std::vector<InventorySlot> next;
 	next.reserve(m_inventoryOrder.size());
-	for (const InventorySlot& slot : m_inventoryOrder) {
-		if (inventoryCount(slot) > 0)
-			next.push_back(slot);
+	int newSelected = 0;
+	bool kept = false;
+	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
+		const InventorySlot& slot = m_inventoryOrder[static_cast<size_t>(i)];
+		if (slot.count <= 0)
+			continue;
+		if (i == keepIdx) {
+			newSelected = static_cast<int>(next.size());
+			kept = true;
+		}
+		next.push_back(slot);
 	}
 	m_inventoryOrder = std::move(next);
-	m_inventorySelected = 0;
-	for (int i = 0; i < static_cast<int>(m_inventoryOrder.size()); ++i) {
-		if (m_inventoryOrder[static_cast<size_t>(i)] == keep) {
-			m_inventorySelected = i;
-			break;
-		}
-	}
+	if (m_inventoryOrder.empty())
+		m_inventorySelected = 0;
+	else if (kept)
+		m_inventorySelected = newSelected;
+	else
+		m_inventorySelected = std::clamp(keepIdx, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
 }
 
 bool Cave::Map::tryPlaceSelectedInventory(const int& cell) {
 	if (!inBounds(cell) || !hasTrait(Cave::Entity::Trait::Empty, cell)) return false;
 	pruneInventoryOrder();
-	const InventorySlot slot = inventorySelectedSlot();
-	if (slot.type == Cave::Entity::Type::NoType || inventoryCount(slot) <= 0) return false;
+	if (m_inventoryOrder.empty()) return false;
+	const int sel = std::clamp(
+		m_inventorySelected, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
+	const InventorySlot slot = m_inventoryOrder[static_cast<size_t>(sel)];
+	if (slot.type == Cave::Entity::Type::NoType || slot.count <= 0) return false;
 
 	using T = Cave::Entity::Type;
 	switch (slot.type) {
@@ -126,6 +230,17 @@ bool Cave::Map::tryPlaceSelectedInventory(const int& cell) {
 		setEntity(cell, Cave::Entity::Landmine());
 		m_game->soundManager.play(Sound::Effect::Drop);
 		break;
+	case T::Buildit: {
+		m_builditsCarried--;
+		using B = Cave::Entity::Buildit;
+		const int variant = (slot.trapLook >= B::FRAME_BASE
+			&& slot.trapLook < B::FRAME_BASE + B::FRAME_COUNT)
+			? slot.trapLook - B::FRAME_BASE
+			: B::clampVariant(slot.trapLook);
+		setEntity(cell, Cave::Entity::Buildit(variant));
+		m_game->soundManager.play(Sound::Effect::Drop);
+		break;
+	}
 	case T::HollowDiamond:
 		m_hollowCarried--;
 		setEntity(cell, Cave::Entity::HollowDiamond());
@@ -167,6 +282,7 @@ bool Cave::Map::tryPlaceSelectedInventory(const int& cell) {
 	default:
 		return false;
 	}
+	m_inventoryOrder[static_cast<size_t>(sel)].count--;
 	notifyFusion5Stimulus(cell);
 	pruneInventoryOrder();
 	return true;
@@ -190,6 +306,10 @@ void Cave::Map::killPlayerAt(const int& index) {
 	m_jimMagmaHeat = 0;
 	m_jimMagmaForcedHeatFrames = 0;
 	m_jimMagmaFireDrawFrame = -1;
+	m_jimFreezeCold = 0;
+	m_jimFreezeForcedFrames = 0;
+	m_jimFreezeLockFrames = 0;
+	m_jimFreezeDrawFrame = -1;
 	m_jimBreath = {};
 	ensureCosmicUnder();
 	if (index >= 0 && index < static_cast<int>(m_cosmicOver.size())
@@ -267,6 +387,654 @@ void Cave::Map::updateJimMagmaOverheat() {
 	if (m_jimMagmaHeat >= J::MAGMA_HEAT_MAX) {
 		killPlayerAt(jim);
 		return;
+	}
+}
+
+void Cave::Map::noteJimSnowDig() {
+	using J = Cave::Entity::Jim;
+	if (m_jimFreezeLockFrames > 0) return;
+	m_jimFreezeForcedFrames = std::max(m_jimFreezeForcedFrames, J::FREEZE_OVERLAY_ANIM_DIV);
+}
+
+Cave::Map::JimlinClimate& Cave::Map::jimlinClimateFor(const int& index) {
+	int& id = caveEntities[index].stuckTicks;
+	if (id <= 0)
+		id = m_nextJimlinBreathId++;
+	return m_jimlinClimate[id];
+}
+
+const Cave::Map::JimlinClimate* Cave::Map::jimlinClimateForConst(const int& index) const {
+	const int id = caveEntities[index].stuckTicks;
+	if (id <= 0) return nullptr;
+	const auto it = m_jimlinClimate.find(id);
+	if (it == m_jimlinClimate.end()) return nullptr;
+	return &it->second;
+}
+
+void Cave::Map::noteJimlinMagmaDig(const int& index) {
+	using J = Cave::Entity::Jim;
+	if (!inBounds(index) || !Cave::Entity::isJimlin(getEntityType(index))) return;
+	JimlinClimate& c = jimlinClimateFor(index);
+	c.magmaForced = std::max(c.magmaForced, J::MAGMA_FIRE_ANIM_DIV);
+}
+
+void Cave::Map::noteJimlinSnowDig(const int& index) {
+	using J = Cave::Entity::Jim;
+	if (!inBounds(index) || !Cave::Entity::isJimlin(getEntityType(index))) return;
+	JimlinClimate& c = jimlinClimateFor(index);
+	if (c.freezeLock > 0) return;
+	c.freezeForced = std::max(c.freezeForced, J::FREEZE_OVERLAY_ANIM_DIV);
+}
+
+void Cave::Map::noteJimlinDirtDig(const int& jimlinIndex, Cave::Entity::Type dugType) {
+	if (dugType == Cave::Entity::Type::Magma)
+		noteJimlinMagmaDig(jimlinIndex);
+	else if (dugType == Cave::Entity::Type::Snow)
+		noteJimlinSnowDig(jimlinIndex);
+}
+
+bool Cave::Map::isJimlinFreezeLocked(const int& index) const {
+	const JimlinClimate* c = jimlinClimateForConst(index);
+	return c && c->freezeLock > 0;
+}
+
+void Cave::Map::updateJimlinClimate() {
+	using J = Cave::Entity::Jim;
+	using M = Cave::Entity::Magma;
+	using S = Cave::Entity::Snow;
+
+	m_jimlinClimateDraws.clear();
+
+	if (m_state != Cave::State::Play || editorIdle()) {
+		m_jimlinClimate.clear();
+		return;
+	}
+
+	// Collect live jimlin cells first (not in ships — ship occupants skip dig FX).
+	std::vector<int> jimlins;
+	jimlins.reserve(16);
+	for (int i = 0; i < width * height; ++i) {
+		if (!Cave::Entity::isJimlin(getEntityType(i))) continue;
+		if (jimlinInShip(i)) continue;
+		jimlins.push_back(i);
+	}
+
+	for (int cell : jimlins) {
+		JimlinClimate& c = jimlinClimateFor(cell);
+		c.cell = cell;
+
+		int px = (cell % width) * 32;
+		int py = (cell / width) * 32;
+		const auto& ent = caveEntities[static_cast<size_t>(cell)];
+		if (ent.isTransitioning()) {
+			const int disp = ent.getTransitionDisplacement();
+			switch (ent.getTransitionDirection()) {
+			case Cave::Entity::Direction::RIGHT: px = (cell % width) * 32 + disp - 32; break;
+			case Cave::Entity::Direction::LEFT:  px = (cell % width) * 32 + 32 - disp; break;
+			case Cave::Entity::Direction::DOWN:  py = (cell / width) * 32 + disp - 32; break;
+			case Cave::Entity::Direction::UP:    py = (cell / width) * 32 + 32 - disp; break;
+			default: break;
+			}
+		}
+		c.drawPos = { static_cast<float>(px), static_cast<float>(py) };
+
+		// Water dumps magma heat instantly (same as Jim).
+		if (isWaterCell(cell)) {
+			c.magmaHeat = 0;
+			c.magmaForced = 0;
+			c.fireDrawFrame = -1;
+		}
+		else {
+			bool heating = false;
+			if (c.magmaForced > 0) {
+				heating = true;
+				c.magmaForced--;
+			}
+			if (ent.isIntoTransition()) {
+				const int prev = ent.getPreviousTextureIndex();
+				if (prev >= M::FRAME_BASE && prev < M::FRAME_BASE + M::FRAME_COUNT)
+					heating = true;
+			}
+			if (heating)
+				c.magmaHeat = std::min(J::MAGMA_HEAT_MAX, c.magmaHeat + 1);
+			else if (c.magmaHeat > 0)
+				c.magmaHeat = std::max(0, c.magmaHeat - J::MAGMA_HEAT_COOL_RATE);
+
+			if (c.magmaHeat < J::MAGMA_HEAT_STAGE1)
+				c.fireDrawFrame = -1;
+			else {
+				const int anim = (static_cast<int>(globalCounter) / J::MAGMA_FIRE_ANIM_DIV) % 4;
+				c.fireDrawFrame = (c.magmaHeat < J::MAGMA_HEAT_STAGE2) ? anim : (4 + anim);
+			}
+
+			if (c.magmaHeat >= J::MAGMA_HEAT_MAX) {
+				createExplosion(cell);
+				continue;
+			}
+		}
+
+		// Snow freeze / impact lock.
+		if (c.freezeLock > 0) {
+			c.freezeCold = J::FREEZE_COLD_MAX;
+			c.freezeForced = 0;
+			c.freezeLock--;
+			if (c.freezeLock == 0)
+				c.freezeCold = J::FREEZE_COLD_MAX - 1;
+			c.freezeDrawFrame = 2
+				+ ((static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2);
+		}
+		else {
+			bool freezing = false;
+			if (c.freezeForced > 0) {
+				freezing = true;
+				c.freezeForced--;
+			}
+			if (ent.isIntoTransition()) {
+				const int prev = ent.getPreviousTextureIndex();
+				if (prev >= S::FRAME_BASE && prev < S::FRAME_BASE + S::FRAME_COUNT)
+					freezing = true;
+			}
+			if (freezing)
+				c.freezeCold = std::min(J::FREEZE_COLD_MAX, c.freezeCold + 1);
+			else if (c.freezeCold > 0)
+				c.freezeCold = std::max(0, c.freezeCold - J::FREEZE_COLD_COOL_RATE);
+
+			if (c.freezeCold >= J::FREEZE_COLD_MAX && c.freezeLock == 0) {
+				c.freezeCold = J::FREEZE_COLD_MAX;
+				c.freezeLock = J::FREEZE_LOCK_FRAMES;
+				c.freezeForced = 0;
+			}
+
+			if (c.freezeCold < J::FREEZE_COLD_STAGE1)
+				c.freezeDrawFrame = -1;
+			else {
+				const int pair = (static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2;
+				c.freezeDrawFrame = (c.freezeCold < J::FREEZE_COLD_STAGE2) ? pair : (2 + pair);
+			}
+		}
+
+		if (c.magmaHeat >= J::MAGMA_HEAT_STAGE1 || c.freezeCold >= J::FREEZE_COLD_STAGE1
+			|| c.freezeLock > 0 || c.fireDrawFrame >= 0 || c.freezeDrawFrame >= 0)
+			m_jimlinClimateDraws.push_back(c);
+	}
+}
+
+int Cave::Map::jimFreezeOverlayFrame() const {
+	using J = Cave::Entity::Jim;
+	if (m_jimFreezeLockFrames > 0) {
+		// Full freeze: loop second pair (frames 2-3).
+		return 2 + ((static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2);
+	}
+	if (m_jimFreezeCold < J::FREEZE_COLD_STAGE1)
+		return -1;
+	const int pair = (static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2;
+	if (m_jimFreezeCold < J::FREEZE_COLD_STAGE2)
+		return pair;           // phase 1: frames 0-1
+	return 2 + pair;           // phase 2: frames 2-3
+}
+
+void Cave::Map::updateJimSnowFreeze() {
+	using J = Cave::Entity::Jim;
+	using S = Cave::Entity::Snow;
+
+	if (m_state != Cave::State::Play || editorIdle()) {
+		m_jimFreezeCold = 0;
+		m_jimFreezeForcedFrames = 0;
+		m_jimFreezeLockFrames = 0;
+		m_jimFreezeDrawFrame = -1;
+		return;
+	}
+
+	const int jim = m_jimIndex;
+	const bool hasJim = inBounds(jim) && getEntityType(jim) == Cave::Entity::Type::Jim
+		&& !Cave::Entity::isActiveJimlinShip(getEntityType(jim));
+
+	// Locked at max: hold full overlay, count down, then allow cool/move.
+	if (m_jimFreezeLockFrames > 0) {
+		m_jimFreezeCold = J::FREEZE_COLD_MAX;
+		m_jimFreezeForcedFrames = 0;
+		m_jimFreezeLockFrames--;
+		if (m_jimFreezeLockFrames == 0)
+			m_jimFreezeCold = J::FREEZE_COLD_MAX - 1; // unlock into cool-down, not instant re-lock
+		m_jimFreezeDrawFrame = jimFreezeOverlayFrame();
+		if (!hasJim)
+			m_jimFreezeDrawFrame = -1;
+		return;
+	}
+
+	bool freezing = false;
+	if (m_jimFreezeForcedFrames > 0) {
+		freezing = true;
+		m_jimFreezeForcedFrames--;
+	}
+
+	if (hasJim) {
+		const auto& ent = caveEntities[jim];
+		if (ent.isIntoTransition()) {
+			const int prev = ent.getPreviousTextureIndex();
+			if (prev >= S::FRAME_BASE && prev < S::FRAME_BASE + S::FRAME_COUNT)
+				freezing = true;
+		}
+	}
+	else {
+		if (m_jimFreezeCold > 0)
+			m_jimFreezeCold = std::max(0, m_jimFreezeCold - J::FREEZE_COLD_COOL_RATE);
+		m_jimFreezeDrawFrame = -1;
+		return;
+	}
+
+	if (freezing)
+		m_jimFreezeCold = std::min(J::FREEZE_COLD_MAX, m_jimFreezeCold + 1);
+	else if (m_jimFreezeCold > 0)
+		m_jimFreezeCold = std::max(0, m_jimFreezeCold - J::FREEZE_COLD_COOL_RATE);
+
+	if (m_jimFreezeCold >= J::FREEZE_COLD_MAX && m_jimFreezeLockFrames == 0) {
+		m_jimFreezeCold = J::FREEZE_COLD_MAX;
+		m_jimFreezeLockFrames = J::FREEZE_LOCK_FRAMES;
+		m_jimFreezeForcedFrames = 0;
+	}
+
+	m_jimFreezeDrawFrame = jimFreezeOverlayFrame();
+}
+
+void Cave::Map::spawnSnowBoulderImpactFreeze(const int& center) {
+	if (!inBounds(center)) return;
+	using SB = Cave::Entity::SnowBoulder;
+	ImpactFreezeZone z;
+	z.center = center;
+	z.radius = 1;
+	z.expandFrames = 0;
+	z.holdFrames = SB::IMPACT_ZONE_FRAMES;
+	z.shrinkFrames = 0;
+	m_impactFreezeZones.push_back(z);
+	if (m_impactMonsterFreeze.size() != static_cast<size_t>(width * height))
+		m_impactMonsterFreeze.assign(static_cast<size_t>(width * height), 0);
+}
+
+void Cave::Map::spawnYetiFreezeTrail(const int& cell) {
+	if (!inBounds(cell)) return;
+	using Y = Cave::Entity::Yeti;
+	ImpactFreezeZone z;
+	z.center = cell;
+	z.radius = 0;
+	z.expandFrames = 0;
+	z.holdFrames = Y::TRAIL_FRAMES;
+	z.shrinkFrames = 0;
+	m_impactFreezeZones.push_back(z);
+	if (m_impactMonsterFreeze.size() != static_cast<size_t>(width * height))
+		m_impactMonsterFreeze.assign(static_cast<size_t>(width * height), 0);
+}
+
+void Cave::Map::spawnSnowStormFreeze(const int& center) {
+	if (!inBounds(center)) return;
+	using SS = Cave::Entity::SnowStorm;
+	ImpactFreezeZone z;
+	z.center = center;
+	z.radius = SS::STORM_RADIUS;
+	z.expandFrames = SS::STORM_EXPAND_FRAMES;
+	z.holdFrames = std::max(0, SS::STORM_HOLD_FRAMES);
+	z.shrinkFrames = SS::STORM_SHRINK_FRAMES;
+	z.convertTerrain = true;
+	z.lastGrowRadius = -1;
+	m_impactFreezeZones.push_back(z);
+	if (m_impactMonsterFreeze.size() != static_cast<size_t>(width * height))
+		m_impactMonsterFreeze.assign(static_cast<size_t>(width * height), 0);
+}
+
+int Cave::Map::impactFreezeGrowRadius(const ImpactFreezeZone& z) const {
+	const int maxR = std::max(0, z.radius);
+	if (z.expandFrames <= 0)
+		return maxR;
+	if (z.age <= 0)
+		return 0;
+	if (z.age >= z.expandFrames)
+		return maxR;
+	// Spread age across rings 0..maxR inclusive.
+	return std::min(maxR, (z.age * (maxR + 1) - 1) / z.expandFrames);
+}
+
+int Cave::Map::impactFreezeClearRadius(const ImpactFreezeZone& z) const {
+	if (z.shrinkFrames <= 0)
+		return -1;
+	const int shrinkStart = z.expandFrames + z.holdFrames;
+	if (z.age < shrinkStart)
+		return -1;
+	const int maxR = std::max(0, z.radius);
+	const int shrinkAge = z.age - shrinkStart;
+	if (shrinkAge >= z.shrinkFrames)
+		return maxR;
+	// Clear from center outward: 0..maxR.
+	return std::min(maxR, (shrinkAge * (maxR + 1)) / z.shrinkFrames);
+}
+
+bool Cave::Map::impactFreezeCellActive(const ImpactFreezeZone& z, int cell) const {
+	if (!inBounds(z.center) || !inBounds(cell)) return false;
+	if (z.age >= z.totalFrames()) return false;
+	const int cx = z.center % width;
+	const int cy = z.center / width;
+	const int ix = cell % width;
+	const int iy = cell / width;
+	const int dist = std::max(std::abs(ix - cx), std::abs(iy - cy));
+	if (dist > std::max(0, z.radius)) return false;
+	if (dist > impactFreezeGrowRadius(z)) return false;
+	const int clearR = impactFreezeClearRadius(z);
+	if (clearR >= 0 && dist <= clearR) return false;
+	return true;
+}
+
+void Cave::Map::convertTerrainUnderSnowStormWave(const ImpactFreezeZone& z, int growRadius) {
+	if (!z.convertTerrain || !inBounds(z.center)) return;
+	const int maxR = std::max(0, z.radius);
+	const int fromR = z.lastGrowRadius + 1;
+	const int toR = std::clamp(growRadius, 0, maxR);
+	if (fromR > toR) return;
+	const int cx = z.center % width;
+	const int cy = z.center / width;
+	for (int dist = fromR; dist <= toR; ++dist) {
+		for (int dy = -dist; dy <= dist; ++dy) {
+			for (int dx = -dist; dx <= dist; ++dx) {
+				if (std::max(std::abs(dx), std::abs(dy)) != dist) continue;
+				const int x = cx + dx;
+				const int y = cy + dy;
+				if (x < 0 || y < 0 || x >= width || y >= height) continue;
+				const int cell = y * width + x;
+				const Cave::Entity::Type type = getEntityType(cell);
+				if (type == Cave::Entity::Type::Dirt
+					|| type == Cave::Entity::Type::Moss
+					|| type == Cave::Entity::Type::Magma
+					|| type == Cave::Entity::Type::Nebula
+					|| type == Cave::Entity::Type::NebulaRegen) {
+					setEntity(cell, Cave::Entity::Snow());
+				}
+			}
+		}
+	}
+}
+
+void Cave::Map::convertBouldersUnderSnowStormFreeze(const ImpactFreezeZone& z) {
+	if (!z.convertTerrain || !inBounds(z.center)) return;
+	const int cx = z.center % width;
+	const int cy = z.center / width;
+	const int r = std::max(0, z.radius);
+	for (int dy = -r; dy <= r; ++dy) {
+		for (int dx = -r; dx <= r; ++dx) {
+			const int x = cx + dx;
+			const int y = cy + dy;
+			if (x < 0 || y < 0 || x >= width || y >= height) continue;
+			const int cell = y * width + x;
+			if (!impactFreezeCellActive(z, cell)) continue;
+			const Cave::Entity::Type type = getEntityType(cell);
+			if (type == Cave::Entity::Type::Boulder
+				|| type == Cave::Entity::Type::MossyBoulder
+				|| Cave::Entity::isHotBoulder(type)) {
+				setEntity(cell, Cave::Entity::SnowBoulder());
+			}
+		}
+	}
+}
+
+bool Cave::Map::cellInImpactFreezeZone(const int& index) const {
+	if (!inBounds(index) || m_impactFreezeZones.empty()) return false;
+	for (const ImpactFreezeZone& z : m_impactFreezeZones) {
+		if (impactFreezeCellActive(z, index))
+			return true;
+	}
+	return false;
+}
+
+bool Cave::Map::isImpactFreezeImmune(Cave::Entity::Type type) const {
+	switch (type) {
+	case Cave::Entity::Type::Yeti:
+	case Cave::Entity::Type::Sleeper:
+	case Cave::Entity::Type::SnowStorm:
+	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Chaos:
+	case Cave::Entity::Type::Charger:
+	case Cave::Entity::Type::ChargerBody:
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool Cave::Map::isMonsterImpactFrozen(const int& index) const {
+	if (!inBounds(index)) return false;
+	if (index >= static_cast<int>(m_impactMonsterFreeze.size())) return false;
+	if (isImpactFreezeImmune(getEntityType(index))) return false;
+	return m_impactMonsterFreeze[static_cast<size_t>(index)] > 0;
+}
+
+void Cave::Map::updateImpactFreeze() {
+	using J = Cave::Entity::Jim;
+	using SB = Cave::Entity::SnowBoulder;
+
+	m_impactFreezeZoneDraws.clear();
+	m_impactFreezeFallableOverdraws.clear();
+	m_impactMonsterFreezeDraws.clear();
+
+	if (m_state != Cave::State::Play || editorIdle()) {
+		m_impactFreezeZones.clear();
+		if (!m_impactMonsterFreeze.empty())
+			std::fill(m_impactMonsterFreeze.begin(), m_impactMonsterFreeze.end(), 0);
+		m_jimImpactFreezeLatched = false;
+		return;
+	}
+
+	if (m_impactMonsterFreeze.size() != static_cast<size_t>(width * height))
+		m_impactMonsterFreeze.assign(static_cast<size_t>(width * height), 0);
+
+	// Advance wave age, convert newly covered terrain / any boulders in frost, then drop finished zones.
+	for (ImpactFreezeZone& z : m_impactFreezeZones) {
+		if (!inBounds(z.center) || z.totalFrames() <= 0) continue;
+		const int growR = impactFreezeGrowRadius(z);
+		if (z.convertTerrain && growR > z.lastGrowRadius) {
+			convertTerrainUnderSnowStormWave(z, growR);
+			z.lastGrowRadius = growR;
+		}
+		// Boulders can roll in after expand — convert every frame while frost is active.
+		convertBouldersUnderSnowStormFreeze(z);
+		z.age++;
+	}
+	m_impactFreezeZones.erase(
+		std::remove_if(m_impactFreezeZones.begin(), m_impactFreezeZones.end(),
+			[](const ImpactFreezeZone& z) {
+				return z.center < 0 || z.totalFrames() <= 0 || z.age >= z.totalFrames();
+			}),
+		m_impactFreezeZones.end());
+
+	const int zonePair = (static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2;
+
+	// Newest zone wins on overlap — walk zones newest→oldest and skip cells already drawn.
+	std::vector<char> frostDrawn(static_cast<size_t>(width * height), 0);
+	std::vector<char> overdrawDrawn(static_cast<size_t>(width * height), 0);
+
+	// Ground frost only on Space/Water — never on terrain (incl. Snow the storm
+	// just created). Fallables/monsters still keep frost under them and overdraw.
+	bool jimInZone = false;
+	std::vector<char> jimlinInZone(static_cast<size_t>(width * height), 0);
+	for (auto zit = m_impactFreezeZones.rbegin(); zit != m_impactFreezeZones.rend(); ++zit) {
+		const ImpactFreezeZone& z = *zit;
+		if (!inBounds(z.center)) continue;
+		const int cx = z.center % width;
+		const int cy = z.center / width;
+		const int r = std::max(0, z.radius);
+		for (int dy = -r; dy <= r; ++dy) {
+			for (int dx = -r; dx <= r; ++dx) {
+				const int x = cx + dx;
+				const int y = cy + dy;
+				if (x < 0 || y < 0 || x >= width || y >= height) continue;
+				const int cell = y * width + x;
+				if (!impactFreezeCellActive(z, cell)) continue;
+				const Cave::Entity::Type type = getEntityType(cell);
+				const bool frostFallable = isFallableEntity(cell);
+				const bool frostMonster = Cave::Entity::isMonster(type)
+					&& type != Cave::Entity::Type::Coral
+					&& type != Cave::Entity::Type::CoralBud;
+				// Surface elixir is passable like water — show frost under the strip overlay.
+				const bool frostElixirSurface =
+					(type == Cave::Entity::Type::Elixir && isElixirSurface(cell))
+					|| isElixirSurfaceUnder(cell);
+				const bool frostGround = type == Cave::Entity::Type::Space
+					|| type == Cave::Entity::Type::Water
+					|| frostElixirSurface
+					|| frostFallable
+					|| frostMonster;
+
+				if (frostGround && !frostDrawn[static_cast<size_t>(cell)]) {
+					frostDrawn[static_cast<size_t>(cell)] = 1;
+					WaterDraw frost;
+					frost.x = static_cast<float>(x * 32);
+					frost.y = static_cast<float>(y * 32);
+					frost.frame = zonePair; // frames 0–1
+					m_impactFreezeZoneDraws.push_back(frost);
+				}
+				if ((frostFallable || frostMonster)
+					&& !overdrawDrawn[static_cast<size_t>(cell)]) {
+					const auto& ent = caveEntities[static_cast<size_t>(cell)];
+					const int tex = ent.getCurrentTextureIndex();
+					if (tex != Cave::Entity::NO_TEXTURE_INDEX) {
+						overdrawDrawn[static_cast<size_t>(cell)] = 1;
+						int px = x * 32;
+						int py = y * 32;
+						if (ent.isTransitioning()) {
+							const int disp = ent.getTransitionDisplacement();
+							switch (ent.getTransitionDirection()) {
+							case Cave::Entity::Direction::RIGHT: px = x * 32 + disp - 32; break;
+							case Cave::Entity::Direction::LEFT:  px = x * 32 + 32 - disp; break;
+							case Cave::Entity::Direction::DOWN:  py = y * 32 + disp - 32; break;
+							case Cave::Entity::Direction::UP:    py = y * 32 + 32 - disp; break;
+							default: break;
+							}
+						}
+						MonsterFreezeDraw over;
+						over.x = static_cast<float>(px);
+						over.y = static_cast<float>(py);
+						over.tex = tex;
+						if (type == Cave::Entity::Type::Genom
+							&& Cave::Entity::Genom::hasLook(ent)) {
+							over.genomLook = ent.spawnCredit;
+							over.genomFrame = Cave::Entity::Genom::frameFromBgTexture(tex);
+						}
+						m_impactFreezeFallableOverdraws.push_back(over);
+					}
+				}
+
+				if (type == Cave::Entity::Type::Jim) {
+					jimInZone = true;
+					if (!m_jimImpactFreezeLatched && m_jimFreezeLockFrames <= 0) {
+						m_jimFreezeCold = J::FREEZE_COLD_MAX;
+						m_jimFreezeLockFrames = SB::IMPACT_FREEZE_FRAMES;
+						m_jimFreezeForcedFrames = 0;
+						m_jimImpactFreezeLatched = true;
+						m_jimFreezeDrawFrame = jimFreezeOverlayFrame();
+					}
+				}
+				else if (Cave::Entity::isJimlin(type) && !jimlinInShip(cell)) {
+					jimlinInZone[static_cast<size_t>(cell)] = 1;
+					JimlinClimate& jc = jimlinClimateFor(cell);
+					if (!jc.impactFreezeLatched && jc.freezeLock <= 0) {
+						jc.freezeCold = J::FREEZE_COLD_MAX;
+						jc.freezeLock = SB::IMPACT_FREEZE_FRAMES;
+						jc.freezeForced = 0;
+						jc.impactFreezeLatched = true;
+						jc.freezeDrawFrame = 2
+							+ ((static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2);
+						jc.cell = cell;
+						int px = (cell % width) * 32;
+						int py = (cell / width) * 32;
+						jc.drawPos = { static_cast<float>(px), static_cast<float>(py) };
+						m_jimlinClimateDraws.push_back(jc);
+					}
+				}
+				else if (type == Cave::Entity::Type::Puffer
+					|| type == Cave::Entity::Type::PufferBody) {
+					// Deflate and hold; refresh timer while frost covers any puff tile.
+					int puff = cell;
+					if (type == Cave::Entity::Type::PufferBody)
+						puff = caveEntities[static_cast<size_t>(cell)].targetIndex;
+					if (inBounds(puff) && getEntityType(puff) == Cave::Entity::Type::Puffer) {
+						freezePufferIdle(puff);
+						m_impactMonsterFreeze[static_cast<size_t>(puff)] = SB::IMPACT_FREEZE_FRAMES;
+					}
+				}
+				else if (Cave::Entity::isWorm(type)) {
+					// Any segment in frost freezes the whole worm (overlays on every part).
+					std::vector<int> parts;
+					collectWormParts(cell, parts);
+					for (int part : parts) {
+						if (!inBounds(part)) continue;
+						int& freezeLeft = m_impactMonsterFreeze[static_cast<size_t>(part)];
+						if (freezeLeft <= 0)
+							freezeLeft = SB::IMPACT_FREEZE_FRAMES;
+					}
+				}
+				else if (Cave::Entity::isMonster(type)
+					&& !isImpactFreezeImmune(type)
+					&& type != Cave::Entity::Type::Coral
+					&& type != Cave::Entity::Type::CoralBud) {
+					int& freezeLeft = m_impactMonsterFreeze[static_cast<size_t>(cell)];
+					if (freezeLeft <= 0)
+						freezeLeft = SB::IMPACT_FREEZE_FRAMES;
+				}
+			}
+		}
+	}
+
+	if (!jimInZone)
+		m_jimImpactFreezeLatched = false;
+	for (int cell = 0; cell < width * height; ++cell) {
+		if (!Cave::Entity::isJimlin(getEntityType(cell))) continue;
+		JimlinClimate* jc = nullptr;
+		const int id = caveEntities[cell].stuckTicks;
+		if (id > 0) {
+			auto it = m_jimlinClimate.find(id);
+			if (it != m_jimlinClimate.end())
+				jc = &it->second;
+		}
+		if (!jc) continue;
+		if (!jimlinInZone[static_cast<size_t>(cell)])
+			jc->impactFreezeLatched = false;
+	}
+
+	// Tick monster freeze timers and build draw list (WormBody included for full-length wash).
+	for (int cell = 0; cell < width * height; ++cell) {
+		int& freezeLeft = m_impactMonsterFreeze[static_cast<size_t>(cell)];
+		if (freezeLeft <= 0) continue;
+		const Cave::Entity::Type type = getEntityType(cell);
+		if (!Cave::Entity::isMonster(type)
+			|| isImpactFreezeImmune(type)
+			|| type == Cave::Entity::Type::PufferBody) {
+			freezeLeft = 0;
+			continue;
+		}
+		freezeLeft--;
+
+		const auto& ent = caveEntities[static_cast<size_t>(cell)];
+		const int tex = ent.getCurrentTextureIndex();
+		if (tex == Cave::Entity::NO_TEXTURE_INDEX) continue;
+
+		int px = (cell % width) * 32;
+		int py = (cell / width) * 32;
+		if (ent.isTransitioning()) {
+			const int disp = ent.getTransitionDisplacement();
+			switch (ent.getTransitionDirection()) {
+			case Cave::Entity::Direction::RIGHT: px = (cell % width) * 32 + disp - 32; break;
+			case Cave::Entity::Direction::LEFT:  px = (cell % width) * 32 + 32 - disp; break;
+			case Cave::Entity::Direction::DOWN:  py = (cell / width) * 32 + disp - 32; break;
+			case Cave::Entity::Direction::UP:    py = (cell / width) * 32 + 32 - disp; break;
+			default: break;
+			}
+		}
+
+		MonsterFreezeDraw draw;
+		draw.x = static_cast<float>(px);
+		draw.y = static_cast<float>(py);
+		draw.tex = tex;
+		if (type == Cave::Entity::Type::Genom && Cave::Entity::Genom::hasLook(ent)) {
+			draw.genomLook = ent.spawnCredit;
+			draw.genomFrame = Cave::Entity::Genom::frameFromBgTexture(tex);
+		}
+		m_impactMonsterFreezeDraws.push_back(draw);
 	}
 }
 
@@ -479,6 +1247,12 @@ void Cave::Map::updateJim(const int& index) {
 		return;
 	}
 
+	// Max snow freeze: immobilized with full overlay until the lock expires.
+	if (isJimFreezeLocked()) {
+		updateJimIdle(index);
+		return;
+	}
+
 	const bool collect = in.collect;
 	Cave::Entity::Direction moveDir = Cave::Entity::Direction::NO_DIRECTION;
 	if (in.up)
@@ -596,21 +1370,36 @@ void Cave::Map::updateJimMovement(const int& index, const Cave::Entity::Facing& 
 
 	if (handleJimPush(index, inFront, collectMode, direction)) return;
 
-	if (handleJimDigGravel(index, inFront, facing)) return;
+	if (handleJimDigGravel(index, inFront, facing, direction, collectMode)) return;
 
 	if (handleJimTraverse(index, inFront, collectMode, facing, direction)) return;
 }
 
-bool Cave::Map::handleJimDigGravel(const int& index, const int& inFront, const Cave::Entity::Facing& facing) {
+bool Cave::Map::handleJimDigGravel(const int& index, const int& inFront, const Cave::Entity::Facing& facing, const Cave::Entity::Direction& direction, bool collectMode) {
 	if (getEntityType(inFront) != Cave::Entity::Type::Gravel) return false;
 	using G = Cave::Entity::Gravel;
 	(facing == Cave::Entity::Facing::NEUTRAL) ? setJimMoveAmination(index) : setJimPushAmination(index);
 	if (caveEntities[index].isTransitioning()) return true;
+	if (fallableReservingCell(inFront) != OUT_OF_BOUNDS_INDEX) return true;
+
 	int& progress = caveEntities[inFront].extra;
 	if (progress < G::DIG_TICKS)
 		progress++;
-	if (progress >= G::DIG_TICKS)
+	if (progress < G::DIG_TICKS) return true;
+
+	m_traversingDirt = true;
+	if (collectMode) {
+		// Space dig: clear in place like dirt — Jim stays put (last overlay frame next tick).
 		m_gravelClearPending.push_back(inFront);
+		return true;
+	}
+
+	// Walk dig: step into the cell like dirt.
+	setJimMoveAmination(index);
+	if (moveEntity(index, direction, digSlideInc(inFront))) {
+		noteJimMoved(inFront);
+		m_jimMovedThisTick = true;
+	}
 	return true;
 }
 
@@ -747,10 +1536,16 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 	bool timeBomb = getEntityType(inFront) == Cave::Entity::Type::TimeBomb;
 	bool key = getEntityType(inFront) == Cave::Entity::Type::Key;
 	bool landmine = getEntityType(inFront) == Cave::Entity::Type::Landmine;
+	bool buildit = getEntityType(inFront) == Cave::Entity::Type::Buildit;
 	bool macowEgg = getEntityType(inFront) == Cave::Entity::Type::MacowEgg;
 	bool macowCooked = getEntityType(inFront) == Cave::Entity::Type::MacowEggCooked;
 	bool trapEmpty = getEntityType(inFront) == Cave::Entity::Type::TrapEmpty;
 	bool trapFull = getEntityType(inFront) == Cave::Entity::Type::TrapFull;
+	// Buildit is space-click only — walking into it does nothing.
+	if (!collectMode && buildit) {
+		(facing == Cave::Entity::Facing::NEUTRAL) ? setJimMoveAmination(index) : setJimPushAmination(index);
+		return true;
+	}
 	const Cave::Map::FullTrapPayload trapPayload = trapFull
 		? Cave::Map::FullTrapPayload{
 			caveEntities[inFront].spawnCredit,
@@ -761,13 +1556,14 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 	bool pyrobe = getEntityType(inFront) == Cave::Entity::Type::Pyrobe;
 	const Cave::Entity::Type frontType = getEntityType(inFront);
 	const bool bonusGem = Cave::Entity::isBonusCollectible(frontType);
-	if (inShip && (collectable || ruby || pyrobe || bonusGem || hollow || timeBomb || key || landmine || macowEgg || macowCooked
-		|| trapEmpty || trapFull)) {
+	if (inShip && (collectable || ruby || pyrobe || bonusGem || hollow || timeBomb || key || landmine || buildit
+		|| macowEgg || macowCooked || trapEmpty || trapFull)) {
 		return true;
 	}
 	setJimMoveAmination(index);
 	bool digging = Cave::Entity::isDirtLike(frontType);
 	const bool diggingMagma = frontType == Cave::Entity::Type::Magma;
+	const bool diggingSnow = frontType == Cave::Entity::Type::Snow;
 	const bool intoFire = frontType == Cave::Entity::Type::Fire;
 	if (collectMode) {
 		if (!getEntityTransitioning(inFront)) {
@@ -815,6 +1611,11 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 				noteInventoryCollect(Cave::Entity::Type::Landmine);
 				m_game->soundManager.play(Sound::Effect::Drop);
 			}
+			else if (buildit) {
+				m_builditsCarried++;
+				noteInventoryCollectBuildit(Cave::Entity::Buildit::variantOf(caveEntities[inFront]));
+				m_game->soundManager.play(Sound::Effect::Drop);
+			}
 			else if (macowEgg) {
 				m_macowEggsCarried++;
 				noteInventoryCollect(Cave::Entity::Type::MacowEgg);
@@ -839,15 +1640,27 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 				m_traversingDirt = true;
 				if (diggingMagma)
 					noteJimMagmaDig();
+				if (diggingSnow)
+					noteJimSnowDig();
 			}
 			else if (tryPlaceSelectedInventory(inFront)) {
 				return true;
 			}
-			// Spacebar collect digs dirt / clears empties — never erase bare water.
-			else if (getEntityType(inFront) == Cave::Entity::Type::Water) {
+			// Spacebar collect digs dirt / clears empties — never erase bare water
+			// or surface elixir (body elixir is not Empty, so it never reaches here).
+			else if (getEntityType(inFront) == Cave::Entity::Type::Water
+				|| (getEntityType(inFront) == Cave::Entity::Type::Elixir
+					&& isElixirSurface(inFront))) {
 				return true;
 			}
-			setEntity(inFront, Cave::Entity::Space());
+			// Nebula / regenerating nebula: empty for 1s, then play regen strip.
+			if (frontType == Cave::Entity::Type::Nebula
+				|| frontType == Cave::Entity::Type::NebulaRegen) {
+				setEntity(inFront, Cave::Entity::Space());
+				scheduleNebulaRegen(inFront);
+			}
+			else
+				setEntity(inFront, Cave::Entity::Space());
 		}
 		return true;
 	}
@@ -923,13 +1736,42 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 		}
 		else if (digging) {
 			m_traversingDirt = true;
-			// Into-slide onto magma heats every render frame via updateJimMagmaOverheat.
+			// Into-slide onto magma/snow advances overheat/freeze every render frame.
+			// Jim occupies the cell — 1s empty delay starts once he leaves.
+			if (frontType == Cave::Entity::Type::Nebula
+				|| frontType == Cave::Entity::Type::NebulaRegen)
+				scheduleNebulaRegen(inFront);
 		}
 		if (intoFire && !isJimHazardImmune(inFront))
 			killPlayerAt(inFront);
 		return true;
 	}
 	return false;
+}
+
+void Cave::Map::scheduleNebulaRegen(const int& cell) {
+	if (!inBounds(cell)) return;
+	if (m_nebulaRegenPending.size() != static_cast<size_t>(width * height))
+		m_nebulaRegenPending.assign(static_cast<size_t>(width * height), 0);
+	m_nebulaRegenPending[static_cast<size_t>(cell)] = Cave::Entity::NebulaRegen::DELAY_TICKS;
+}
+
+void Cave::Map::updateNebulaRegenPending() {
+	if (m_nebulaRegenPending.empty()) return;
+	if (m_nebulaRegenPending.size() != static_cast<size_t>(width * height)) {
+		m_nebulaRegenPending.clear();
+		return;
+	}
+	for (int cell = 0; cell < width * height; ++cell) {
+		int& delay = m_nebulaRegenPending[static_cast<size_t>(cell)];
+		if (delay <= 0) continue;
+		// Delay only while the cell stays empty (walk-dig waits for Jim to leave).
+		if (getEntityType(cell) != Cave::Entity::Type::Space) continue;
+		delay--;
+		if (delay > 0) continue;
+		delay = 0;
+		setEntity(cell, Cave::Entity::NebulaRegen());
+	}
 }
 
 void Cave::Map::grantPyrobe(const int& jimIndex) {
@@ -996,6 +1838,7 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 	snap.entities = caveEntities;
 	snap.coveredGate = m_coveredGate;
 	snap.waterUnder = m_waterUnder;
+	snap.elixirSurfaceUnder = m_elixirSurfaceUnder;
 	snap.cosmicUnder = m_cosmicUnder;
 	snap.cosmicOver = m_cosmicOver;
 	snap.inventoryOrder = m_inventoryOrder;
@@ -1003,6 +1846,7 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 	snap.hollowCarried = m_hollowCarried;
 	snap.timeBombsCarried = m_timeBombsCarried;
 	snap.landminesCarried = m_landminesCarried;
+	snap.builditsCarried = m_builditsCarried;
 	snap.keysCarried = m_keysCarried;
 	snap.macowEggsCarried = m_macowEggsCarried;
 	snap.macowCookedEggsCarried = m_macowCookedEggsCarried;
@@ -1013,6 +1857,7 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 	snap.jimLapisFrames = m_jimLapisFrames;
 	snap.jimParasiteFrames = m_jimParasiteFrames;
 	snap.jimMagmaHeat = m_jimMagmaHeat;
+	snap.jimFreezeCold = m_jimFreezeCold;
 	snap.jimBreath = m_jimBreath;
 	snap.magicWallStarted = m_magicWallStarted;
 	snap.magicWallTimer = m_magicWallTimer;
@@ -1052,6 +1897,7 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	caveEntities = std::move(snap.entities);
 	m_coveredGate = std::move(snap.coveredGate);
 	m_waterUnder = std::move(snap.waterUnder);
+	m_elixirSurfaceUnder = std::move(snap.elixirSurfaceUnder);
 	m_cosmicUnder = std::move(snap.cosmicUnder);
 	m_cosmicOver = std::move(snap.cosmicOver);
 	m_inventoryOrder = std::move(snap.inventoryOrder);
@@ -1059,6 +1905,7 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	m_hollowCarried = snap.hollowCarried;
 	m_timeBombsCarried = snap.timeBombsCarried;
 	m_landminesCarried = snap.landminesCarried;
+	m_builditsCarried = snap.builditsCarried;
 	m_keysCarried = snap.keysCarried;
 	m_macowEggsCarried = snap.macowEggsCarried;
 	m_macowCookedEggsCarried = snap.macowCookedEggsCarried;
@@ -1073,6 +1920,10 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	m_jimMagmaHeat = snap.jimMagmaHeat;
 	m_jimMagmaForcedHeatFrames = 0;
 	m_jimMagmaFireDrawFrame = -1;
+	m_jimFreezeCold = snap.jimFreezeCold;
+	m_jimFreezeForcedFrames = 0;
+	m_jimFreezeLockFrames = 0;
+	m_jimFreezeDrawFrame = -1;
 	m_jimBreath = snap.jimBreath;
 	m_magicWallStarted = snap.magicWallStarted;
 	m_magicWallTimer = snap.magicWallTimer;
@@ -1103,7 +1954,13 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	// Spinels taken after the emerald (or earlier) must stay gone — lives already granted.
 	purgeCollectedSpinels();
 	m_agentAggroIndices.clear();
+	m_quasarBeamSoundIndices.clear();
+	m_sentinelPulseSoundIndices.clear();
+	m_puppeteerPossessSoundIndices.clear();
 	m_game->soundManager.fadeOut(Sound::Effect::Agent);
+	m_game->soundManager.fadeOut(Sound::Effect::Puppeteer);
+	m_game->soundManager.fadeOut(Sound::Effect::Quasar);
+	m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
 	m_game->sendSignal(GameSignal::CaveCheckpointResume);
 	m_state = Cave::State::Play;
 	m_snapCameraToJim = true;
@@ -1207,6 +2064,26 @@ bool Cave::Map::handleJimUseLock(const int& index, const int& inFront, const boo
 
 	if (!m_jimGateComboHeld) {
 		m_keysCarried--;
+		// Consume from the selected key stack if possible, else the newest key stack.
+		bool consumed = false;
+		if (!m_inventoryOrder.empty()) {
+			const int sel = std::clamp(
+				m_inventorySelected, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
+			InventorySlot& selected = m_inventoryOrder[static_cast<size_t>(sel)];
+			if (selected.type == Cave::Entity::Type::Key && selected.count > 0) {
+				selected.count--;
+				consumed = true;
+			}
+		}
+		if (!consumed) {
+			for (int i = static_cast<int>(m_inventoryOrder.size()) - 1; i >= 0; --i) {
+				InventorySlot& slot = m_inventoryOrder[static_cast<size_t>(i)];
+				if (slot.type == Cave::Entity::Type::Key && slot.count > 0) {
+					slot.count--;
+					break;
+				}
+			}
+		}
 		pruneInventoryOrder();
 		lock.spawnCredit = Cave::Entity::Lock::MODE_UNLOCKING;
 		lock.setAnimation(Cave::Entity::Lock::unlockAnimation());

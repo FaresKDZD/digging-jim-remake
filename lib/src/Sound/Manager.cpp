@@ -36,6 +36,9 @@ void Sound::Manager::loadAllSounds(bool includeMusic) {
     loadSound(Sound::Effect::Yippee, "./assets/sounds/Effect/yippee.wav");
     loadSound(Sound::Effect::Wawa, "./assets/sounds/Effect/wawa.wav");
     loadSound(Sound::Effect::Agent, "./assets/sounds/Effect/agent.wav");
+    loadSound(Sound::Effect::Puppeteer, "./assets/sounds/Effect/puppeteer.wav");
+    loadSound(Sound::Effect::Quasar, "./assets/sounds/Effect/quasar.wav");
+    loadSound(Sound::Effect::Sentinel, "./assets/sounds/Effect/sentinal.wav");
     loadSound(Sound::Effect::Plant, "./assets/sounds/Effect/plant.wav");
     loadSound(Sound::Effect::Bubbles, "./assets/sounds/Effect/bubbles.wav");
 

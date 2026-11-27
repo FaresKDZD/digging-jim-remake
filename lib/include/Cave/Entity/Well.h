@@ -104,6 +104,20 @@ namespace Cave::Entity {
             case Type::Parasite:
             case Type::Agent:
             case Type::RoseFly:
+            case Type::Puppeteer:
+            case Type::Squipus:
+            case Type::Patrol:
+            case Type::Quasar:
+            case Type::Sentinel:
+            case Type::Viro:
+            case Type::Shelled:
+            case Type::Yeti:
+            case Type::Sleeper:
+            case Type::SnowStorm:
+            case Type::Soul:
+            case Type::Funnel:
+            case Type::Mesmer:
+            case Type::Zohal:
                 return true;
             default:
                 return false;
@@ -173,6 +187,20 @@ namespace Cave::Entity {
             { "Parasite", Type::Parasite },
             { "Agent", Type::Agent },
             { "Rose Fly", Type::RoseFly },
+            { "Puppeteer", Type::Puppeteer },
+            { "Squipus", Type::Squipus },
+            { "Patrol", Type::Patrol },
+            { "Quasar", Type::Quasar },
+            { "Sentinel", Type::Sentinel },
+            { "Viro", Type::Viro },
+            { "Shelled", Type::Shelled },
+            { "Yeti", Type::Yeti },
+            { "Sleeper", Type::Sleeper },
+            { "Snow Storm", Type::SnowStorm },
+            { "Soul", Type::Soul },
+            { "Funnel", Type::Funnel },
+            { "Mesmer", Type::Mesmer },
+            { "Zohal", Type::Zohal },
         };
 
     private:

@@ -86,6 +86,15 @@ namespace Sound {
         /// @brief Agent starts emitting its aggro wave field.
         Agent,
 
+        /// @brief Puppeteer possess wave / hunt ambience.
+        Puppeteer,
+
+        /// @brief Quasar beam shot (3s kill loop).
+        Quasar,
+
+        /// @brief Sentinel protect-wave pulse.
+        Sentinel,
+
         /// @brief Rose growth / plant burst death.
         Plant,
 

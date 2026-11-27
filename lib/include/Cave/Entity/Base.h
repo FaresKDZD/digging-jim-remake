@@ -404,6 +404,24 @@ namespace Cave::Entity {
         /// @brief Sticky hive overflow assignment — parks in living rooms until actives need them.
         bool hiveLivingExtra = false;
 
+        /// @brief Puppeteer overlay pack (phase << 2 | frame). 0 = none. Moves with the entity.
+        int puppeteerAura = 0;
+
+        /// @brief Cell of the controlling Puppeteer while aura is active, else -1.
+        int puppeteerOwner = -1;
+
+        /// @brief Sentinel bubble phase (0=none, 1=intro, 2=hold, 3=outro). Moves with the entity.
+        int sentinelBubble = 0;
+
+        /// @brief Ticks in the current Sentinel bubble phase / hold countdown.
+        int sentinelBubbleTicks = 0;
+
+        /// @brief Viro infection countdown in render frames (0 = not infected).
+        int viroInfectFrames = 0;
+
+        /// @brief Viro overlay: -1 none/done, -2 mounting slide, >=0 infest strip active.
+        int viroInfestOverlay = -1;
+
     protected:
 
         /// @brief Entity type identifier.

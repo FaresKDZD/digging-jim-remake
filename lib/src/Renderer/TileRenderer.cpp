@@ -4,9 +4,11 @@
 #include <vector>
 #include "Renderer/TileRenderer.h"
 #include "Cave/Entity/Base.h"
+#include "Cave/Entity/Boulder.h"
 #include "Cave/Entity/Caterpillar.h"
 #include "Cave/Entity/Compressor.h"
 #include "Cave/Entity/Fish.h"
+#include "Cave/Entity/Patrol.h"
 #include "Cave/Entity/GallopEgg.h"
 #include "Cave/Entity/GallopQueen.h"
 #include "Cave/Entity/Genom.h"
@@ -19,7 +21,12 @@
 #include "Cave/Entity/Macow.h"
 #include "Cave/Entity/MacowEgg.h"
 #include "Cave/Entity/Parasite.h"
+#include "Cave/Entity/Predator.h"
 #include "Cave/Entity/Space.h"
+#include "Cave/Entity/Viro.h"
+#include "Cave/Entity/ViroExplosion.h"
+#include "Cave/Entity/Soul.h"
+#include "Cave/Entity/Funnel.h"
 #include "Cave/Entity/Spinner.h"
 #include "Cave/Entity/Type.h"
 
@@ -215,6 +222,9 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                     && prevTex < Cave::Entity::Compressor::OPEN_BASE + Cave::Entity::Compressor::OPEN_COUNT;
                 const bool preyIsParasite = prevTex >= Cave::Entity::Parasite::FRAME_BASE
                     && prevTex < Cave::Entity::Parasite::FRAME_BASE + Cave::Entity::Parasite::FRAME_COUNT;
+                const bool preyIsSoul = Cave::Entity::Soul::isSoulTexture(prevTex);
+                const bool preyIsViro = prevTex >= Cave::Entity::Viro::FRAME_BASE
+                    && prevTex < Cave::Entity::Viro::FRAME_BASE + Cave::Entity::Viro::FRAME_COUNT;
                 const bool preyIsFish = Cave::Entity::Fish::isFishTexture(prevTex);
                 const sf::Color preyTint = (preyIsFish && rideLook != 0)
                     ? Cave::Entity::Fish::spriteTint(rideLook)
@@ -223,9 +233,9 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                     const int frame = Cave::Entity::Genom::frameFromBgTexture(prevTex);
                     pushGenomLayers(entity, rideLook, frame, baseX, baseY, moveEp, moveTp, index);
                 }
-                else if (preyIsCompressor || preyIsParasite) {
+                else if (preyIsCompressor || preyIsParasite || preyIsSoul || preyIsViro) {
                     // Full-tile prey under the mouth (avoids black crop seams; parasite
-                    // also uses full-tile slides when walking so the suck matches).
+                    // / Soul / Viro also use full-tile slides when walking so the suck matches).
                     const int disp = entity.getTransitionDisplacement();
                     float ox = 0.f, oy = 0.f;
                     switch (entity.getTransitionDirection()) {
@@ -288,9 +298,69 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 continue;
             }
 
+            // Funnel soul collect: Soul into-slides under a full-tile Funnel body.
+            const bool funnelSuckRide = entity.getType() == Cave::Entity::Type::Funnel
+                && entity.isIntoTransition()
+                && Cave::Entity::Funnel::mode(entity) == Cave::Entity::Funnel::MODE_ABSORB
+                && Cave::Entity::Soul::isSoulTexture(prevTex);
+            if (funnelSuckRide) {
+                const int floorIndex = Cave::Entity::Space::TEXTURE_INDEX;
+                const sf::Vector2i floorCoords = { floorIndex % m_tilesetCols, floorIndex / m_tilesetCols };
+                writeTileQuad(tri,
+                    baseX, baseY, baseX + (float)m_tilesize.x, baseY + (float)m_tilesize.y,
+                    (float)(floorCoords.x * (int)m_tilesize.x), (float)(floorCoords.y * (int)m_tilesize.y),
+                    (float)((floorCoords.x + 1) * (int)m_tilesize.x), (float)((floorCoords.y + 1) * (int)m_tilesize.y),
+                    sf::Color::White);
+                clearTileVerts(&m_vertices[index * 12 + 6], 6);
+
+                const int disp = entity.getTransitionDisplacement();
+                float ox = 0.f, oy = 0.f;
+                switch (entity.getTransitionDirection()) {
+                case Cave::Entity::Direction::RIGHT: ox = (float)(disp - 32); break;
+                case Cave::Entity::Direction::LEFT:  ox = (float)(32 - disp); break;
+                case Cave::Entity::Direction::DOWN:  oy = (float)(disp - 32); break;
+                case Cave::Entity::Direction::UP:    oy = (float)(32 - disp); break;
+                default: break;
+                }
+                const sf::Vector2i soulCoords = { prevTex % m_tilesetCols, prevTex / m_tilesetCols };
+                const float tw = (float)m_tilesize.x;
+                const float th = (float)m_tilesize.y;
+                OverlayQuad soulQ;
+                soulQ.px1 = baseX + ox;
+                soulQ.py1 = baseY + oy;
+                soulQ.px2 = baseX + ox + tw;
+                soulQ.py2 = baseY + oy + th;
+                soulQ.tx1 = (float)(soulCoords.x * (int)m_tilesize.x);
+                soulQ.ty1 = (float)(soulCoords.y * (int)m_tilesize.y);
+                soulQ.tx2 = (float)((soulCoords.x + 1) * (int)m_tilesize.x);
+                soulQ.ty2 = (float)((soulCoords.y + 1) * (int)m_tilesize.y);
+                soulQ.tint = sf::Color::White;
+                soulQ.cellIndex = index;
+                overlays.push_back(soulQ);
+
+                const int funnelTex = entity.getCurrentTextureIndex();
+                if (funnelTex != Cave::Entity::NO_TEXTURE_INDEX) {
+                    const sf::Vector2i textureCoords = { funnelTex % m_tilesetCols, funnelTex / m_tilesetCols };
+                    OverlayQuad q;
+                    q.px1 = baseX;
+                    q.py1 = baseY;
+                    q.px2 = baseX + (float)m_tilesize.x;
+                    q.py2 = baseY + (float)m_tilesize.y;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y);
+                    q.tx2 = (float)((textureCoords.x + 1) * (int)m_tilesize.x);
+                    q.ty2 = (float)((textureCoords.y + 1) * (int)m_tilesize.y);
+                    q.tint = sf::Color::White;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+                index++;
+                continue;
+            }
+
             // Full-tile slides avoid crop seams through opaque black sprite backgrounds
-            // (Spinner / Compressor) and keep Worm / Caterpillar bodies whole while moving.
-            // Caterpillar is especially seam-prone at SLIDE_INC=2 (half speed).
+            // (Spinner / Compressor) and keep Worm / Caterpillar / Patrol bodies whole while moving.
+            // Caterpillar / Patrol are especially seam-prone at SLIDE_INC=2 (half speed).
             // Skip when a hive hauler is spitting the package — that path needs the
             // collectorDropInto body+bubble stack (compressor intoSlide would steal it).
             auto haulerAwayAtEarly = [&](int ni, Cave::Entity::Direction awayDir) -> bool {
@@ -323,14 +393,24 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 && prevTex < Cave::Entity::Compressor::OPEN_BASE + Cave::Entity::Compressor::OPEN_COUNT;
             const bool parasiteFrame = prevTex >= Cave::Entity::Parasite::FRAME_BASE
                 && prevTex < Cave::Entity::Parasite::FRAME_BASE + Cave::Entity::Parasite::FRAME_COUNT;
+            const bool viroFrame = prevTex >= Cave::Entity::Viro::FRAME_BASE
+                && prevTex < Cave::Entity::Viro::FRAME_BASE + Cave::Entity::Viro::FRAME_COUNT;
             const bool caterpillarFrame = prevTex >= Cave::Entity::Caterpillar::FRAME_BASE
                 && prevTex < Cave::Entity::Caterpillar::FRAME_BASE
                     + Cave::Entity::Caterpillar::FRAME_COUNT;
-            // Empty-tile caterpillar into: full-body slide (avoids half-speed crop seams).
+            const bool patrolFrame = prevTex >= Cave::Entity::Patrol::FRAME_BASE
+                && prevTex < Cave::Entity::Patrol::FRAME_BASE
+                    + Cave::Entity::Patrol::FRAME_COUNT;
+            // Empty-tile caterpillar/patrol into: full-body slide (avoids half-speed crop seams).
             // Eating a cooked egg keeps the normal into crop so the egg phases under it
             // like Predator sliding onto prey.
+            // Soul uses normal cropped slides so Well summons / open gates can restamp
+            // above it (full-body wormSlides painted over those hosts).
             const bool caterpillarEmptyInto = entity.isIntoTransition()
                 && entity.getType() == Cave::Entity::Type::Caterpillar
+                && prevTex == Cave::Entity::Space::TEXTURE_INDEX;
+            const bool patrolEmptyInto = entity.isIntoTransition()
+                && entity.getType() == Cave::Entity::Type::Patrol
                 && prevTex == Cave::Entity::Space::TEXTURE_INDEX;
             // Infested Jim into Space: full-body slide so the Space into-wedge cannot show
             // through the transparent parasite overlay as a black square.
@@ -344,7 +424,8 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
             // During an eat, leave the cropped away ghost so the phase-onto matches Predator.
             if (entity.isAwayTransition()
                 && entity.getType() == Cave::Entity::Type::Space
-                && (caterpillarFrame || (jimEmptyFullSlide && jimFrame))) {
+                && (caterpillarFrame || patrolFrame
+                    || (jimEmptyFullSlide && jimFrame))) {
                 const auto td = entity.getTransitionDirection();
                 const int viewW = gridRange.size.x;
                 int intoNeighbor = -1;
@@ -356,7 +437,8 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 if (intoNeighbor >= 0 && intoNeighbor < cellCount) {
                     const auto& intoEnt = entities[static_cast<size_t>(intoNeighbor)];
                     const int intoPrev = intoEnt.getPreviousTextureIndex();
-                    emptyFullSlide = (intoEnt.getType() == Cave::Entity::Type::Caterpillar
+                    emptyFullSlide = ((intoEnt.getType() == Cave::Entity::Type::Caterpillar
+                                || intoEnt.getType() == Cave::Entity::Type::Patrol)
                             && intoEnt.isIntoTransition()
                             && intoPrev == Cave::Entity::Space::TEXTURE_INDEX)
                         || (jimEmptyFullSlide
@@ -378,22 +460,134 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                     continue;
                 }
             }
+            // Predator eating Viro: same cropped phase-onto as any prey, but Space fills
+            // the tile under the transparent Viro crop (idle Viro always has Space behind).
+            const bool predatorEatingViro = entity.isIntoTransition()
+                && entity.getType() == Cave::Entity::Type::Predator
+                && viroFrame;
+            if (predatorEatingViro) {
+                const int floorIndex = Cave::Entity::Space::TEXTURE_INDEX;
+                const sf::Vector2i floorCoords = { floorIndex % m_tilesetCols, floorIndex / m_tilesetCols };
+                writeTileQuad(tri,
+                    baseX, baseY, baseX + (float)m_tilesize.x, baseY + (float)m_tilesize.y,
+                    (float)(floorCoords.x * (int)m_tilesize.x), (float)(floorCoords.y * (int)m_tilesize.y),
+                    (float)((floorCoords.x + 1) * (int)m_tilesize.x), (float)((floorCoords.y + 1) * (int)m_tilesize.y),
+                    sf::Color::White);
+                clearTileVerts(&m_vertices[index * 12 + 6], 6);
+
+                const sf::IntRect pep = entity.getPreviousPosition();
+                const sf::IntRect ptp = entity.getPreviousTextureCoords();
+                const sf::IntRect ep = entity.getCurrentPosition();
+                const sf::IntRect tp = entity.getCurrentTextureCoords();
+                {
+                    const sf::Vector2i textureCoords = { prevTex % m_tilesetCols, prevTex / m_tilesetCols };
+                    OverlayQuad q;
+                    q.px1 = baseX + (float)pep.position.x;
+                    q.py1 = baseY + (float)pep.position.y;
+                    q.px2 = baseX + (float)pep.position.x + (float)pep.size.x;
+                    q.py2 = baseY + (float)pep.position.y + (float)pep.size.y;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x + ptp.position.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y + ptp.position.y);
+                    q.tx2 = (float)(textureCoords.x * (int)m_tilesize.x + ptp.position.x + ptp.size.x);
+                    q.ty2 = (float)(textureCoords.y * (int)m_tilesize.y + ptp.position.y + ptp.size.y);
+                    q.tint = sf::Color::White;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+                const int predTex = entity.getCurrentTextureIndex();
+                if (predTex != Cave::Entity::NO_TEXTURE_INDEX) {
+                    const sf::Vector2i textureCoords = { predTex % m_tilesetCols, predTex / m_tilesetCols };
+                    OverlayQuad q;
+                    q.px1 = baseX + (float)ep.position.x;
+                    q.py1 = baseY + (float)ep.position.y;
+                    q.px2 = baseX + (float)ep.position.x + (float)ep.size.x;
+                    q.py2 = baseY + (float)ep.position.y + (float)ep.size.y;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x + tp.position.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y);
+                    q.tx2 = (float)(textureCoords.x * (int)m_tilesize.x + tp.position.x + tp.size.x);
+                    q.ty2 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y + tp.size.y);
+                    q.tint = tint;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+                index++;
+                continue;
+            }
+
+            // Vacated cell while Predator eats Viro: full Space + cropped Viro away
+            // (skip the walk awaySlide so phase-onto matches other prey).
+            bool viroEatenByPredator = false;
+            if (viroFrame && entity.isAwayTransition()
+                && (entity.getType() == Cave::Entity::Type::Space
+                    || entity.getType() == Cave::Entity::Type::Water
+                    || entity.getType() == Cave::Entity::Type::Elixir)) {
+                const auto td = entity.getTransitionDirection();
+                const int viewW = gridRange.size.x;
+                int intoNeighbor = -1;
+                if (td == Cave::Entity::Direction::RIGHT) intoNeighbor = index + 1;
+                else if (td == Cave::Entity::Direction::LEFT) intoNeighbor = index - 1;
+                else if (td == Cave::Entity::Direction::DOWN) intoNeighbor = index + viewW;
+                else if (td == Cave::Entity::Direction::UP) intoNeighbor = index - viewW;
+                if (intoNeighbor >= 0 && intoNeighbor < cellCount) {
+                    const auto& intoEnt = entities[static_cast<size_t>(intoNeighbor)];
+                    viroEatenByPredator = intoEnt.getType() == Cave::Entity::Type::Predator
+                        && intoEnt.isIntoTransition();
+                }
+            }
+            if (viroEatenByPredator) {
+                const int floorIndex = Cave::Entity::Space::TEXTURE_INDEX;
+                const sf::Vector2i floorCoords = { floorIndex % m_tilesetCols, floorIndex / m_tilesetCols };
+                writeTileQuad(tri,
+                    baseX, baseY, baseX + (float)m_tilesize.x, baseY + (float)m_tilesize.y,
+                    (float)(floorCoords.x * (int)m_tilesize.x), (float)(floorCoords.y * (int)m_tilesize.y),
+                    (float)((floorCoords.x + 1) * (int)m_tilesize.x), (float)((floorCoords.y + 1) * (int)m_tilesize.y),
+                    sf::Color::White);
+                clearTileVerts(&m_vertices[index * 12 + 6], 6);
+                const sf::IntRect pep = entity.getPreviousPosition();
+                const sf::IntRect ptp = entity.getPreviousTextureCoords();
+                if (pep.size.x > 0 && pep.size.y > 0) {
+                    const sf::Vector2i textureCoords = { prevTex % m_tilesetCols, prevTex / m_tilesetCols };
+                    OverlayQuad q;
+                    q.px1 = baseX + (float)pep.position.x;
+                    q.py1 = baseY + (float)pep.position.y;
+                    q.px2 = baseX + (float)pep.position.x + (float)pep.size.x;
+                    q.py2 = baseY + (float)pep.position.y + (float)pep.size.y;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x + ptp.position.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y + ptp.position.y);
+                    q.tx2 = (float)(textureCoords.x * (int)m_tilesize.x + ptp.position.x + ptp.size.x);
+                    q.ty2 = (float)(textureCoords.y * (int)m_tilesize.y + ptp.position.y + ptp.size.y);
+                    q.tint = sf::Color::White;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+                index++;
+                continue;
+            }
+
             const bool intoSlide = entity.isIntoTransition()
                 && !haulerSpittingOnto
                 && (Cave::Entity::isWorm(entity.getType())
                     || caterpillarEmptyInto
+                    || patrolEmptyInto
                     || jimEmptyInto
                     || entity.getType() == Cave::Entity::Type::Spinner
                     || entity.getType() == Cave::Entity::Type::Compressor
-                    || entity.getType() == Cave::Entity::Type::Parasite);
+                    || entity.getType() == Cave::Entity::Type::Parasite
+                    || entity.getType() == Cave::Entity::Type::Viro);
+            // Space leave for spinner/compressor/parasite/viro. Viro also leaves Water /
+            // surface Elixir stamped with a Space anim — those must use the same path or
+            // the black Space wedge crops through the transparent body.
             const bool awaySlide = entity.isAwayTransition()
-                && entity.getType() == Cave::Entity::Type::Space
-                && (spinnerFrame || compressorFrame || parasiteFrame);
+                && (spinnerFrame || compressorFrame || parasiteFrame || viroFrame)
+                && (entity.getType() == Cave::Entity::Type::Space
+                    || (viroFrame && (entity.getType() == Cave::Entity::Type::Water
+                        || entity.getType() == Cave::Entity::Type::Elixir)));
             if (intoSlide || awaySlide) {
-                // Cosmic parasite over Jim: no Space floor — let the player show through alpha.
-                const bool parasiteAlphaOver = !underlaySpaceForAlpha
-                    && (entity.getType() == Cave::Entity::Type::Parasite || parasiteFrame);
-                if (parasiteAlphaOver) {
+                // Cosmic parasite/viro overlays: no Space floor — host shows through alpha.
+                const bool alphaOverHost = !underlaySpaceForAlpha
+                    && (entity.getType() == Cave::Entity::Type::Parasite || parasiteFrame
+                        || entity.getType() == Cave::Entity::Type::Viro || viroFrame);
+                if (alphaOverHost) {
                     clearTileVerts(tri, 6);
                 }
                 else {
@@ -429,6 +623,33 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                     case Cave::Entity::Direction::UP:    oy = (float)(32 - disp); break;
                     default: break;
                     }
+                }
+                if (awaySlide && viroFrame) {
+                    // Vacated cell: no away ghost — the into cell draws the body (walk
+                    // or compressor suck). Predator eats are handled above.
+                    // When the compressor is drawn earlier (LEFT/UP into), a Space floor
+                    // here would stamp over the prey underlay — clear verts instead.
+                    const auto td = entity.getTransitionDirection();
+                    const int viewW = gridRange.size.x;
+                    int intoNeighbor = -1;
+                    if (td == Cave::Entity::Direction::RIGHT) intoNeighbor = index + 1;
+                    else if (td == Cave::Entity::Direction::LEFT) intoNeighbor = index - 1;
+                    else if (td == Cave::Entity::Direction::DOWN) intoNeighbor = index + viewW;
+                    else if (td == Cave::Entity::Direction::UP) intoNeighbor = index - viewW;
+                    bool compressorDrawnEarlier = false;
+                    if (intoNeighbor >= 0 && intoNeighbor < cellCount
+                        && (td == Cave::Entity::Direction::LEFT
+                            || td == Cave::Entity::Direction::UP)) {
+                        const auto& intoEnt = entities[static_cast<size_t>(intoNeighbor)];
+                        compressorDrawnEarlier = intoEnt.getType() == Cave::Entity::Type::Compressor
+                            && intoEnt.isIntoTransition()
+                            && Cave::Entity::Compressor::mode(intoEnt)
+                                == Cave::Entity::Compressor::MODE_SUCKING;
+                    }
+                    if (compressorDrawnEarlier)
+                        clearTileVerts(tri, 6);
+                    index++;
+                    continue;
                 }
                 if (awaySlide && (compressorFrame || parasiteFrame)) {
                     // Compressor/parasite leave-slide must stay under later tiles (the
@@ -480,6 +701,53 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 const int roseTex = entity.getCurrentTextureIndex();
                 if (roseTex != Cave::Entity::NO_TEXTURE_INDEX) {
                     const sf::Vector2i textureCoords = { roseTex % m_tilesetCols, roseTex / m_tilesetCols };
+                    const sf::IntRect ep = entity.getCurrentPosition();
+                    const sf::IntRect tp = entity.getCurrentTextureCoords();
+                    OverlayQuad q;
+                    q.px1 = baseX + (float)ep.position.x;
+                    q.py1 = baseY + (float)ep.position.y;
+                    q.px2 = baseX + (float)ep.position.x + (float)ep.size.x;
+                    q.py2 = baseY + (float)ep.position.y + (float)ep.size.y;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x + tp.position.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y);
+                    q.tx2 = (float)(textureCoords.x * (int)m_tilesize.x + tp.position.x + tp.size.x);
+                    q.ty2 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y + tp.size.y);
+                    q.tint = sf::Color::White;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+                index++;
+                continue;
+            }
+
+            // Viro / ViroExplosion: black underlay in editor palette / preview; Space floor
+            // in play so transparent form frames show empty space behind.
+            // Into/away slides for living Viro are handled above (same path as Parasite).
+            if ((entity.getType() == Cave::Entity::Type::Viro
+                    || entity.getType() == Cave::Entity::Type::ViroExplosion)
+                && !entity.isIntoTransition()
+                && !entity.isAwayTransition()
+                && !entity.isPushTransition()) {
+                const bool useBlack = roseBlackUnderlay || gap > 0;
+                if (useBlack) {
+                    writeTileQuad(tri,
+                        baseX, baseY, baseX + (float)m_tilesize.x, baseY + (float)m_tilesize.y,
+                        0.f, 0.f, 0.f, 0.f,
+                        sf::Color::Black);
+                }
+                else {
+                    const int floorIndex = Cave::Entity::Space::TEXTURE_INDEX;
+                    const sf::Vector2i floorCoords = { floorIndex % m_tilesetCols, floorIndex / m_tilesetCols };
+                    writeTileQuad(tri,
+                        baseX, baseY, baseX + (float)m_tilesize.x, baseY + (float)m_tilesize.y,
+                        (float)(floorCoords.x * (int)m_tilesize.x), (float)(floorCoords.y * (int)m_tilesize.y),
+                        (float)((floorCoords.x + 1) * (int)m_tilesize.x), (float)((floorCoords.y + 1) * (int)m_tilesize.y),
+                        sf::Color::White);
+                }
+                clearTileVerts(&m_vertices[index * 12 + 6], 6);
+                const int bodyTex = entity.getCurrentTextureIndex();
+                if (bodyTex != Cave::Entity::NO_TEXTURE_INDEX) {
+                    const sf::Vector2i textureCoords = { bodyTex % m_tilesetCols, bodyTex / m_tilesetCols };
                     const sf::IntRect ep = entity.getCurrentPosition();
                     const sf::IntRect tp = entity.getCurrentTextureCoords();
                     OverlayQuad q;
@@ -958,6 +1226,11 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 && entity.isAwayTransition()
                 && prevTex == Cave::Entity::MacowEgg::FRAME_BASE;
 
+            // Zohal lay: boulder slides out under a full Zohal (Genom/Macow pattern).
+            const bool zohalLayAway = entity.getType() == Cave::Entity::Type::Zohal
+                && entity.isAwayTransition()
+                && Cave::Entity::Boulder::isBoulderTexture(prevTex);
+
             // Gallop Queen lay: fetus egg slides out under a full queen.
             const bool gallopLayAway = entity.getType() == Cave::Entity::Type::GallopQueen
                 && entity.isAwayTransition()
@@ -1024,6 +1297,12 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 && entity.getTransitionDirection() == Cave::Entity::Direction::DOWN
                 && aboveIndex >= 0
                 && entities[static_cast<size_t>(aboveIndex)].getType() == Cave::Entity::Type::Macow
+                && entities[static_cast<size_t>(aboveIndex)].isAwayTransition();
+            const bool zohalLayInto = entity.getType() == Cave::Entity::Type::Boulder
+                && entity.isIntoTransition()
+                && entity.getTransitionDirection() == Cave::Entity::Direction::DOWN
+                && aboveIndex >= 0
+                && entities[static_cast<size_t>(aboveIndex)].getType() == Cave::Entity::Type::Zohal
                 && entities[static_cast<size_t>(aboveIndex)].isAwayTransition();
             const bool gallopLayInto = entity.getType() == Cave::Entity::Type::GallopEgg
                 && entity.isIntoTransition()
@@ -1202,7 +1481,7 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
             };
 
             sf::Vertex* tri2 = &m_vertices[index * 12 + 6];
-            if (hiveBirthAway || macowLayAway || gallopLayAway || collectorDropAway
+            if (hiveBirthAway || macowLayAway || zohalLayAway || gallopLayAway || collectorDropAway
                 || wellSummonAway || roseSummonAway || magicWallAway || jimlinBlockAway) {
                 // Cargo/larva/egg/well-summon/magic-wall/jimlin-block away crop underneath;
                 // solid host stamped over it.
@@ -1406,6 +1685,11 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                     const auto& macow = entities[static_cast<size_t>(aboveIndex)];
                     pushSpriteOverlay(baseX, baseY - (float)m_tilesize.y,
                         macow.getCurrentTextureIndex(), index);
+                }
+                if (zohalLayInto) {
+                    const auto& zohal = entities[static_cast<size_t>(aboveIndex)];
+                    pushSpriteOverlay(baseX, baseY - (float)m_tilesize.y,
+                        zohal.getCurrentTextureIndex(), index);
                 }
                 if (gallopLayInto) {
                     const auto& queen = entities[static_cast<size_t>(aboveIndex)];

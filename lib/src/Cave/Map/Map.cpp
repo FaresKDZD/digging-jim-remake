@@ -79,6 +79,8 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_loaded.resize(0);
 	m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	m_waterUnder.assign(static_cast<size_t>(width * height), 0);
+	m_elixirSurfaceUnder.assign(static_cast<size_t>(width * height), 0);
+	m_nebulaRegenPending.assign(static_cast<size_t>(width * height), 0);
 	std::vector<int> startDoors;
 	for (int index = 0; index < width * height; ++index) {
 		m_loaded.push_back(false);
@@ -257,6 +259,7 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_timeBombsCarried = 0;
 	m_keysCarried = 0;
 	m_landminesCarried = 0;
+	m_builditsCarried = 0;
 	m_macowEggsCarried = 0;
 	m_macowCookedEggsCarried = 0;
 	m_emptyTrapsCarried = 0;
@@ -273,9 +276,22 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_jimMagmaHeat = 0;
 	m_jimMagmaForcedHeatFrames = 0;
 	m_jimMagmaFireDrawFrame = -1;
+	m_jimFreezeCold = 0;
+	m_jimFreezeForcedFrames = 0;
+	m_jimFreezeLockFrames = 0;
+	m_jimFreezeDrawFrame = -1;
+	m_impactFreezeZones.clear();
+	m_impactMonsterFreeze.assign(static_cast<size_t>(width * height), 0);
+	m_nebulaRegenPending.assign(static_cast<size_t>(width * height), 0);
+	m_jimImpactFreezeLatched = false;
+	m_impactMonsterFreezeDraws.clear();
+	m_impactFreezeZoneDraws.clear();
+	m_impactFreezeFallableOverdraws.clear();
 	m_jimBreath = {};
 	m_jimlinBreath.clear();
 	m_nextJimlinBreathId = 1;
+	m_jimlinClimate.clear();
+	m_jimlinClimateDraws.clear();
 	m_breathDraws.clear();
 	m_playerInvincible.fill(0);
 	m_playerPyrobe.fill(0);
@@ -332,8 +348,9 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_pegulFuseHunt = false;
 	m_chaosFreezeTicks = 0;
 
-	// Game logic
-	m_game->sendSignal(GameSignal::CaveLoad);
+	// Game logic (survival stream reloads suppress CaveLoad so play is not interrupted)
+	if (!m_suppressLoadSignal)
+		m_game->sendSignal(GameSignal::CaveLoad);
 	m_game->setTime(properties->unlimitedTime ? static_cast<int>(TIME_MAX) : static_cast<int>(properties->time));
 	m_game->setFreezeCaveTimer(m_cosmicGenesis);
 }
@@ -344,6 +361,101 @@ void Cave::Map::setEditorMode() {
 	m_editorPreview = true;
 	m_editorSimulate = false;
 	m_editorProbeIndex = OUT_OF_BOUNDS_INDEX;
+	clearPuppeteerPossessState();
+	clearViroSimState();
+	clearFunnelSimState();
+}
+
+void Cave::Map::clearFunnelSimState() {
+	using F = Cave::Entity::Funnel;
+	using C = Cave::Entity::FunnelCrazed;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		const Cave::Entity::Type type = ent.getType();
+		if (type == Cave::Entity::Type::Funnel) {
+			F::setMode(ent, F::MODE_WANDER);
+			ent.targetIndex = OUT_OF_BOUNDS_INDEX;
+			ent.extra = 0;
+			ent.setAnimation(F::idleAnimation());
+		}
+		else if (type == Cave::Entity::Type::FunnelCrazed) {
+			C::setMode(ent, C::MODE_CHASE);
+			ent.setAnimation(C::idleAnimation());
+		}
+		else {
+			continue;
+		}
+		ent.clearTransition();
+		ent.moving = false;
+		ent.falling = false;
+		ent.fallPending = false;
+		ent.airborne = false;
+	}
+}
+
+void Cave::Map::clearPuppeteerPossessState() {
+	using P = Cave::Entity::Puppeteer;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		ent.puppeteerAura = P::AURA_NONE;
+		ent.puppeteerOwner = -1;
+		if (ent.getType() == Cave::Entity::Type::Puppeteer) {
+			ent.spawnCredit = P::MODE_WANDER;
+			ent.extra = 0;
+			ent.setAnimation(P::idleAnimation());
+			ent.clearTransition();
+			ent.moving = false;
+		}
+	}
+	clearQuasarAttackState();
+}
+
+void Cave::Map::clearQuasarAttackState() {
+	using Q = Cave::Entity::Quasar;
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		if (ent.getType() != Cave::Entity::Type::Quasar) continue;
+		ent.spawnCredit = Q::MODE_WANDER;
+		ent.extra = 0;
+		ent.targetIndex = Q::BEAM_HOLD0;
+		ent.homeIndex = -1;
+		ent.setAnimation(Q::idleAnimation());
+		ent.clearTransition();
+		ent.moving = false;
+		ent.falling = false;
+		ent.fallPending = false;
+		ent.airborne = false;
+	}
+	if (m_game) {
+		m_game->soundManager.fadeOut(Sound::Effect::Quasar);
+		m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
+	}
+}
+
+void Cave::Map::clearViroSimState() {
+	using V = Cave::Entity::Viro;
+	ensureCosmicUnder();
+	for (int i = 0; i < width * height; ++i) {
+		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+		ent.viroInfectFrames = 0;
+		ent.viroInfestOverlay = -1;
+		if (i < static_cast<int>(m_cosmicOver.size())
+			&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro)
+			m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
+		if (ent.getType() == Cave::Entity::Type::ViroExplosion) {
+			caveEntities[static_cast<size_t>(i)] = Cave::Entity::Viro();
+			continue;
+		}
+		if (ent.getType() != Cave::Entity::Type::Viro) continue;
+		ent.spawnCredit = V::MODE_WANDER;
+		ent.targetIndex = -1;
+		ent.setAnimation(V::idleAnimation());
+		ent.clearTransition();
+		ent.moving = false;
+		ent.falling = false;
+		ent.fallPending = false;
+		ent.airborne = false;
+	}
 }
 
 void Cave::Map::setEditorProbe(int index) {
@@ -406,9 +518,14 @@ void Cave::Map::setEditorSimulate(bool enabled) {
 		m_editorProbeIndex = OUT_OF_BOUNDS_INDEX;
 	if (enabled) {
 		m_state = Cave::State::Play;
+		// Fresh sim: snap Quasars out of any leftover attack/beam state.
+		clearQuasarAttackState();
+		clearViroSimState();
 		return;
 	}
 	m_state = Cave::State::Pause;
+	clearPuppeteerPossessState();
+	clearViroSimState();
 	if (m_game->soundManager.isPlaying(Sound::Effect::Dig))
 		m_game->soundManager.stop(Sound::Effect::Dig);
 	if (m_game->soundManager.isPlaying(Sound::Effect::MagicWall))
@@ -417,6 +534,9 @@ void Cave::Map::setEditorSimulate(bool enabled) {
 		m_game->soundManager.stop(Sound::Effect::Amoeba);
 	if (m_game->soundManager.isPlaying(Sound::Effect::Wawa))
 		m_game->soundManager.stop(Sound::Effect::Wawa);
+	m_game->soundManager.fadeOut(Sound::Effect::Puppeteer);
+	m_game->soundManager.fadeOut(Sound::Effect::Quasar);
+	m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
 }
 
 void Cave::Map::applyRuntimeProperties(const Cave::Properties& properties) {
@@ -452,6 +572,269 @@ void Cave::Map::prepareForPlay() {
 	rememberCompletedHiveRooms();
 	refreshHiveGameplayCaches();
 	m_hiveConnectQueue.clear();
+}
+
+std::vector<char> Cave::Map::exportTileData() const {
+	std::vector<char> out(static_cast<size_t>(width * height), static_cast<char>(1));
+	for (int i = 0; i < width * height; ++i) {
+		const Cave::Entity::Type type = getEntityType(i);
+		if (type == Cave::Entity::Type::Jim
+			|| type == Cave::Entity::Type::StartDoor
+			|| type == Cave::Entity::Type::StartDoorOpen) {
+			out[static_cast<size_t>(i)] = 0;
+			continue;
+		}
+		out[static_cast<size_t>(i)] = static_cast<char>(Cave::Data::getTileId(type));
+	}
+	return out;
+}
+
+void Cave::Map::survivalEnterPlay(const Cave::Properties* properties, const std::vector<char>& tileData, bool keepInventory) {
+	struct InvSnap {
+		int hollow = 0;
+		int bombs = 0;
+		int keys = 0;
+		int mines = 0;
+		int buildits = 0;
+		int eggs = 0;
+		int cooked = 0;
+		int emptyTraps = 0;
+		int selected = 0;
+		std::vector<FullTrapPayload> fullTraps;
+		std::vector<InventorySlot> order;
+	};
+	InvSnap snap;
+	if (keepInventory) {
+		snap.hollow = m_hollowCarried;
+		snap.bombs = m_timeBombsCarried;
+		snap.keys = m_keysCarried;
+		snap.mines = m_landminesCarried;
+		snap.buildits = m_builditsCarried;
+		snap.eggs = m_macowEggsCarried;
+		snap.cooked = m_macowCookedEggsCarried;
+		snap.emptyTraps = m_emptyTrapsCarried;
+		snap.selected = m_inventorySelected;
+		snap.fullTraps = m_fullTrapsCarried;
+		snap.order = m_inventoryOrder;
+	}
+
+	// Stream reloads must not emit CaveLoad/CaveStart (unlock sound, one-frame freeze).
+	m_suppressLoadSignal = keepInventory;
+	generateMap(properties, tileData);
+	m_suppressLoadSignal = false;
+	prepareForPlay();
+
+	if (!m_loaded.empty())
+		std::fill(m_loaded.begin(), m_loaded.end(), true);
+	m_loadRate = 0;
+
+	if (inBounds(m_startDoorIndex)) {
+		setEntity(m_startDoorIndex, Cave::Entity::Jim());
+		caveEntities[m_startDoorIndex].spawnCredit = 0;
+		m_jimIndex = m_startDoorIndex;
+		m_playerJimIndex[0] = m_jimIndex;
+	}
+
+	if (keepInventory) {
+		m_hollowCarried = snap.hollow;
+		m_timeBombsCarried = snap.bombs;
+		m_keysCarried = snap.keys;
+		m_landminesCarried = snap.mines;
+		m_builditsCarried = snap.buildits;
+		m_macowEggsCarried = snap.eggs;
+		m_macowCookedEggsCarried = snap.cooked;
+		m_emptyTrapsCarried = snap.emptyTraps;
+		m_inventorySelected = snap.selected;
+		m_fullTrapsCarried = std::move(snap.fullTraps);
+		m_inventoryOrder = std::move(snap.order);
+	}
+
+	// Quota is 0 in survival — mark reached silently so Unlock never fires on load/stream.
+	m_quotaReached = true;
+	m_introDelayOccurred = true;
+	m_state = Cave::State::Play;
+
+	if (keepInventory) {
+		// Keep following Jim without a hard snap / cave-start signal.
+		m_snapCameraToJim = false;
+		if (!m_cosmicGenesis)
+			m_game->setFreezeCaveTimer(false);
+	}
+	else {
+		m_snapCameraToJim = true;
+		enterCavePlay();
+	}
+}
+
+void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<char>& newTiles) {
+	if (tileDx == 0 && tileDy == 0)
+		return;
+	if (width <= 0 || height <= 0)
+		return;
+	const int n = width * height;
+	if (static_cast<int>(newTiles.size()) != n)
+		return;
+
+	auto oldEntities = std::move(caveEntities);
+	auto oldLoaded = std::move(m_loaded);
+	auto oldCovered = std::move(m_coveredGate);
+	auto oldWater = std::move(m_waterUnder);
+	auto oldElixirUnder = std::move(m_elixirSurfaceUnder);
+	auto oldCosmicUnder = std::move(m_cosmicUnder);
+	auto oldCosmicOver = std::move(m_cosmicOver);
+
+	caveEntities.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_loaded.assign(static_cast<size_t>(n), true);
+	m_coveredGate.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_waterUnder.assign(static_cast<size_t>(n), 0);
+	m_elixirSurfaceUnder.assign(static_cast<size_t>(n), 0);
+	m_cosmicUnder.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_cosmicOver.assign(static_cast<size_t>(n), Cave::Entity::Base());
+
+	const auto oldInBounds = [&](int idx) {
+		return idx >= 0 && idx < static_cast<int>(oldEntities.size());
+	};
+
+	for (int y = 0; y < height; ++y) {
+		for (int x = 0; x < width; ++x) {
+			const int dst = y * width + x;
+			const int srcX = x + tileDx;
+			const int srcY = y + tileDy;
+			if (srcX >= 0 && srcY >= 0 && srcX < width && srcY < height) {
+				const int src = srcY * width + srcX;
+				caveEntities[static_cast<size_t>(dst)] = std::move(oldEntities[static_cast<size_t>(src)]);
+				if (src < static_cast<int>(oldLoaded.size()))
+					m_loaded[static_cast<size_t>(dst)] = oldLoaded[static_cast<size_t>(src)];
+				if (src < static_cast<int>(oldCovered.size()))
+					m_coveredGate[static_cast<size_t>(dst)] = std::move(oldCovered[static_cast<size_t>(src)]);
+				if (src < static_cast<int>(oldWater.size()))
+					m_waterUnder[static_cast<size_t>(dst)] = oldWater[static_cast<size_t>(src)];
+				if (src < static_cast<int>(oldElixirUnder.size()))
+					m_elixirSurfaceUnder[static_cast<size_t>(dst)] = oldElixirUnder[static_cast<size_t>(src)];
+				if (src < static_cast<int>(oldCosmicUnder.size()))
+					m_cosmicUnder[static_cast<size_t>(dst)] = std::move(oldCosmicUnder[static_cast<size_t>(src)]);
+				if (src < static_cast<int>(oldCosmicOver.size()))
+					m_cosmicOver[static_cast<size_t>(dst)] = std::move(oldCosmicOver[static_cast<size_t>(src)]);
+			}
+			else {
+				caveEntities[static_cast<size_t>(dst)] =
+					Cave::Data::getTileEntity(newTiles[static_cast<size_t>(dst)]);
+				m_loaded[static_cast<size_t>(dst)] = true;
+			}
+		}
+	}
+
+	auto remapIndex = [&](int idx) -> int {
+		if (!oldInBounds(idx))
+			return OUT_OF_BOUNDS_INDEX;
+		const int x = idx % width;
+		const int y = idx / width;
+		const int nx = x - tileDx;
+		const int ny = y - tileDy;
+		if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+			return OUT_OF_BOUNDS_INDEX;
+		return ny * width + nx;
+	};
+
+	m_jimIndex = remapIndex(m_jimIndex);
+	m_startDoorIndex = remapIndex(m_startDoorIndex);
+	m_jimIndexAtTickStart = remapIndex(m_jimIndexAtTickStart);
+	for (int i = 0; i < Net::MaxPlayers; ++i) {
+		m_playerJimIndex[static_cast<size_t>(i)] = remapIndex(m_playerJimIndex[static_cast<size_t>(i)]);
+		m_playerJimIndexAtTickStart[static_cast<size_t>(i)] =
+			remapIndex(m_playerJimIndexAtTickStart[static_cast<size_t>(i)]);
+	}
+
+	for (int i = 0; i < n; ++i) {
+		auto& ent = caveEntities[static_cast<size_t>(i)];
+		if (oldInBounds(ent.homeIndex))
+			ent.homeIndex = remapIndex(ent.homeIndex);
+		// Only remap pathfinding-style cell targets (not packed Well/Portal payloads).
+		const Cave::Entity::Type t = ent.getType();
+		if (oldInBounds(ent.targetIndex)
+			&& t != Cave::Entity::Type::Well
+			&& t != Cave::Entity::Type::Portal
+			&& t != Cave::Entity::Type::Spinner
+			&& t != Cave::Entity::Type::Mole
+			&& t != Cave::Entity::Type::Puffer
+			&& t != Cave::Entity::Type::God
+			&& t != Cave::Entity::Type::Charger
+			&& !Cave::Entity::isPegul(t)
+			&& !Cave::Entity::isFusion(t)) {
+			ent.targetIndex = remapIndex(ent.targetIndex);
+		}
+	}
+
+	if (m_emeraldCheckpoint.active) {
+		m_emeraldCheckpoint.respawnIndex = remapIndex(m_emeraldCheckpoint.respawnIndex);
+		if (m_emeraldCheckpoint.respawnIndex == OUT_OF_BOUNDS_INDEX)
+			m_emeraldCheckpoint = {};
+	}
+
+	for (int& cell : m_gravelClearPending)
+		cell = remapIndex(cell);
+	m_gravelClearPending.erase(
+		std::remove(m_gravelClearPending.begin(), m_gravelClearPending.end(), OUT_OF_BOUNDS_INDEX),
+		m_gravelClearPending.end());
+
+	const float px = static_cast<float>(-tileDx * 32);
+	const float py = static_cast<float>(-tileDy * 32);
+	for (auto& c : m_agentWaveCenters) {
+		c.x += px;
+		c.y += py;
+	}
+	for (auto& c : m_puppeteerWaveCenters) {
+		c.x += px;
+		c.y += py;
+	}
+	for (auto& w : m_quasarBeamWaves) {
+		w.origin.x += px;
+		w.origin.y += py;
+	}
+	for (auto& w : m_sentinelWaveFx) {
+		w.origin.x += px;
+		w.origin.y += py;
+	}
+	for (auto& w : m_zohalBoulderWaveFx) {
+		w.origin.x += px;
+		w.origin.y += py;
+	}
+	for (auto& w : m_zohalOrphanWaves) {
+		w.origin.x += px;
+		w.origin.y += py;
+	}
+	for (auto& d : m_sentinelBubbleDraws) {
+		d.x += px;
+		d.y += py;
+	}
+	for (auto& d : m_waterDraws) {
+		d.x += px;
+		d.y += py;
+	}
+	for (auto& d : m_lavaDraws) {
+		d.x += px;
+		d.y += py;
+	}
+	for (auto& d : m_nebulaDraws) {
+		d.x += px;
+		d.y += py;
+	}
+	for (auto& d : m_elixirDraws) {
+		d.x += px;
+		d.y += py;
+	}
+	for (auto& d : m_breathDraws) {
+		d.x += px;
+		d.y += py;
+	}
+
+	m_hiveConnectQueue.clear();
+	m_hiveBuilderDebrisBySite.clear();
+	m_hiveCensusValid = false;
+	m_snapCameraToJim = false;
+	m_quotaReached = true;
+	m_introDelayOccurred = true;
+	m_state = Cave::State::Play;
 }
 
 bool Cave::Map::canPlaceCharger(const int& index) const {
@@ -752,6 +1135,11 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 			&& m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Water)
 		|| (index < static_cast<int>(m_waterUnder.size())
 			&& m_waterUnder[static_cast<size_t>(index)] != 0);
+	const bool hadCoveredElixir =
+		(index < static_cast<int>(m_coveredGate.size())
+			&& m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Elixir)
+		|| (index < static_cast<int>(m_elixirSurfaceUnder.size())
+			&& m_elixirSurfaceUnder[static_cast<size_t>(index)] != 0);
 	// Structural clears may restore covered water as the top tile.
 	const Cave::Entity::Type now = getEntityType(index);
 
@@ -762,7 +1150,16 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
 			if (index < static_cast<int>(m_waterUnder.size()))
 				m_waterUnder[static_cast<size_t>(index)] = 0;
+			if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+				m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
 			caveEntities[index] = Cave::Entity::Water();
+		}
+		else if (hadCoveredElixir) {
+			if (index < static_cast<int>(m_coveredGate.size()))
+				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+			if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+				m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
+			caveEntities[index] = Cave::Entity::Elixir();
 		}
 		else {
 			// Bare water (or anything else) is erased by Space.
@@ -770,6 +1167,8 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
 			if (index < static_cast<int>(m_waterUnder.size()))
 				m_waterUnder[static_cast<size_t>(index)] = 0;
+			if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+				m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
 			caveEntities[index] = Cave::Entity::Space();
 		}
 	}
@@ -792,6 +1191,8 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
 			if (index < static_cast<int>(m_waterUnder.size()))
 				m_waterUnder[static_cast<size_t>(index)] = 0;
+			if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+				m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
 			caveEntities[index] = Cave::Entity::Water();
 		}
 	}
@@ -806,12 +1207,32 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 					m_waterUnder[static_cast<size_t>(index)] = 0;
 			}
 		}
+		else if ((now == Cave::Entity::Type::Elixir && isElixirSurface(index))
+			|| prev == Cave::Entity::Type::Elixir) {
+			if (isWaterLoggable(entity)
+				&& now == Cave::Entity::Type::Elixir && isElixirSurface(index))
+				coverPassableGate(index);
+			else if (!isWaterLoggable(entity) || hadCoveredElixir) {
+				if (index < static_cast<int>(m_coveredGate.size())
+					&& m_coveredGate[static_cast<size_t>(index)].getType()
+						== Cave::Entity::Type::Elixir)
+					m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+				if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+					m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
+			}
+		}
 		else if (!isWaterLoggable(entity) && hadCoveredWater) {
 			// Solid painted over a water-logged cell: drop the covered water.
 			if (index < static_cast<int>(m_coveredGate.size()))
 				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
 			if (index < static_cast<int>(m_waterUnder.size()))
 				m_waterUnder[static_cast<size_t>(index)] = 0;
+		}
+		else if (!isWaterLoggable(entity) && hadCoveredElixir) {
+			if (index < static_cast<int>(m_coveredGate.size()))
+				m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+			if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+				m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
 		}
 		caveEntities[index] = entity;
 	}
@@ -1034,6 +1455,20 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 			&& m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Water)
 		|| (index < static_cast<int>(m_waterUnder.size())
 			&& m_waterUnder[static_cast<size_t>(index)] != 0);
+	const bool hadCoveredElixir =
+		(index < static_cast<int>(m_coveredGate.size())
+			&& m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Elixir)
+		|| (index < static_cast<int>(m_elixirSurfaceUnder.size())
+			&& m_elixirSurfaceUnder[static_cast<size_t>(index)] != 0);
+	const bool oldSurfaceElixir = oldType == Cave::Entity::Type::Elixir
+		&& isElixirSurface(index);
+	const bool explodedToBlast = newType == Cave::Entity::Type::Explosion
+		|| newType == Cave::Entity::Type::CaveGullExplosion
+		|| newType == Cave::Entity::Type::ChaosExplosion
+		|| newType == Cave::Entity::Type::PyrozoExplosion
+		|| newType == Cave::Entity::Type::ViroExplosion
+		|| newType == Cave::Entity::Type::SingularityExplosion
+		|| newType == Cave::Entity::Type::PlantExplosion;
 	// Keep water under loggable occupants; solids overwrite water instead.
 	if (oldType == Cave::Entity::Type::Water && newType != Cave::Entity::Type::Water
 		&& newType != Cave::Entity::Type::Space) {
@@ -1046,11 +1481,26 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 				m_waterUnder[static_cast<size_t>(index)] = 0;
 		}
 	}
+	// Surface elixir: cover under loggable walkers; Soul formation replaces in place.
+	// Blasts destroy the strip instead of tucking it under the explosion.
+	if (oldSurfaceElixir && newType != Cave::Entity::Type::Elixir
+		&& newType != Cave::Entity::Type::Space
+		&& newType != Cave::Entity::Type::Soul) {
+		if (explodedToBlast)
+			clearCoveredElixirSurface(index);
+		else if (isWaterLoggable(entity))
+			coverPassableGate(index);
+		else
+			clearCoveredElixirSurface(index);
+	}
 	if (newType == Cave::Entity::Type::Water) {
 		if (index < static_cast<int>(m_coveredGate.size()))
 			m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
 		if (index < static_cast<int>(m_waterUnder.size()))
 			m_waterUnder[static_cast<size_t>(index)] = 0;
+	}
+	if (newType == Cave::Entity::Type::Elixir) {
+		clearCoveredElixirSurface(index);
 	}
 	if (!isWaterLoggable(entity) && newType != Cave::Entity::Type::Water
 		&& newType != Cave::Entity::Type::Space
@@ -1060,16 +1510,33 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		if (index < static_cast<int>(m_waterUnder.size()))
 			m_waterUnder[static_cast<size_t>(index)] = 0;
 	}
+	// Blasts (and solids) wipe covered surface elixir — never keep it under a blast.
+	if (hadCoveredElixir
+		&& (explodedToBlast
+			|| (!isWaterLoggable(entity)
+				&& newType != Cave::Entity::Type::Elixir
+				&& newType != Cave::Entity::Type::Space
+				&& newType != Cave::Entity::Type::Soul))) {
+		clearCoveredElixirSurface(index);
+	}
 	const bool dug = Cave::Entity::isDirtLike(oldType)
 		&& !Cave::Entity::isDirtLike(newType)
 		&& newType != Cave::Entity::Type::Amoeba;
+	const bool wasNebula = oldType == Cave::Entity::Type::Nebula
+		|| oldType == Cave::Entity::Type::NebulaRegen;
 	caveEntities[index].transferTransition(entity);
 	caveEntities[index] = entity;
-	// Vacating a cell restores covered water (explosions finish under water this way).
-	// Gates keep using restoreCoveredGate at their call sites.
-	if (getEntityType(index) == Cave::Entity::Type::Space)
+	// Vacating a cell restores covered water / surface elixir (explosions finish under
+	// water this way; surface elixir was already cleared on blast). Gates keep using
+	// restoreCoveredGate at their call sites.
+	if (getEntityType(index) == Cave::Entity::Type::Space) {
 		restoreCoveredWater(index);
+		restoreCoveredElixir(index);
+	}
 	if (dug) notifyFusion5Stimulus(index);
+	// Nebula dug by anyone (Jim / Jimlin / monster) or exploded: delay then regen.
+	if (wasNebula && (dug || explodedToBlast))
+		scheduleNebulaRegen(index);
 	if (hasTrait(Cave::Entity::Trait::Empty, index)
 		&& (Cave::Entity::isDirtLike(oldType) || oldType == Cave::Entity::Type::Explosion)
 		&& index < static_cast<int>(m_supportDugOrExploded.size())) {

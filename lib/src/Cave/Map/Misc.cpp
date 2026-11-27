@@ -9,6 +9,9 @@ void Cave::Map::handleBoulderRoll(const int& index, const Cave::Entity::Directio
 	if ((direction == Cave::Entity::Direction::LEFT || direction == Cave::Entity::Direction::RIGHT) && getEntityType(index) == Cave::Entity::Type::MossyBoulder) {
 		setEntity(index, Cave::Entity::MossyBoulder());
 	}
+	if ((direction == Cave::Entity::Direction::LEFT || direction == Cave::Entity::Direction::RIGHT) && getEntityType(index) == Cave::Entity::Type::SnowBoulder) {
+		setEntity(index, Cave::Entity::SnowBoulder());
+	}
 	if ((direction == Cave::Entity::Direction::LEFT || direction == Cave::Entity::Direction::RIGHT) && getEntityType(index) == Cave::Entity::Type::MagicBoulder) {
 		setEntity(index, Cave::Entity::MagicBoulder());
 	}
@@ -27,6 +30,10 @@ void Cave::Map::createExplosion(const int& index) {
 	}
 	if (getEntityType(index) == Cave::Entity::Type::Fusion2) {
 		createHorizontalExplosion(index);
+		return;
+	}
+	if (inBounds(index) && Cave::Entity::Viro::isInfected(caveEntities[static_cast<size_t>(index)])) {
+		createViroBurst(index);
 		return;
 	}
 	bool caveGullExplosion = getEntityType(index) == Cave::Entity::Type::CaveGull
@@ -105,11 +112,16 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 			if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
 			const int explosionIndex = ny * width + nx;
 
-			if (explosionIndex != origin && hasTrait(Cave::Entity::Trait::Indestructible, explosionIndex))
+			if (explosionIndex != origin && hasTrait(Cave::Entity::Trait::Indestructible, explosionIndex)) {
+				// Survivor stays, but logged surface elixir in the blast is destroyed.
+				clearCoveredElixirSurface(explosionIndex);
 				continue;
+			}
 
-			if (getEntityType(explosionIndex) == Cave::Entity::Type::Jim && isJimHazardImmune(explosionIndex))
+			if (getEntityType(explosionIndex) == Cave::Entity::Type::Jim && isJimHazardImmune(explosionIndex)) {
+				clearCoveredElixirSurface(explosionIndex);
 				continue;
+			}
 
 			if (isFusion3Armored(explosionIndex)) {
 				int previousIndex = getIndex(explosionIndex, caveEntities[explosionIndex].getPreviousDirection());
@@ -117,6 +129,7 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 					caveEntities[previousIndex].terminatePreviousTransition();
 				caveEntities[explosionIndex].terminateCurrentTransition();
 				damageFusion3(explosionIndex);
+				clearCoveredElixirSurface(explosionIndex);
 				continue;
 			}
 
@@ -125,8 +138,22 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 				caveEntities[previousIndex].terminatePreviousTransition();
 			caveEntities[explosionIndex].clearTransition();
 
-			if (absorbObsidianExplosion(explosionIndex))
+			if (absorbObsidianExplosion(explosionIndex)) {
+				clearCoveredElixirSurface(explosionIndex);
 				continue;
+			}
+			if (absorbSentinelBubbleExplosion(explosionIndex)) {
+				clearCoveredElixirSurface(explosionIndex);
+				continue;
+			}
+			if (absorbShelledExplosion(explosionIndex)) {
+				clearCoveredElixirSurface(explosionIndex);
+				continue;
+			}
+			if (absorbFunnelCrazedExplosion(explosionIndex)) {
+				clearCoveredElixirSurface(explosionIndex);
+				continue;
+			}
 
 			const Cave::Entity::Type type = getEntityType(explosionIndex);
 			const bool playerPilotShip = Cave::Entity::isActiveJimlinShip(type)
@@ -189,7 +216,58 @@ bool Cave::Map::absorbObsidianExplosion(const int& index) {
 	return true;
 }
 
-void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion, bool pyrozoExplosion) {
+bool Cave::Map::absorbSentinelBubbleExplosion(const int& index) {
+	using S = Cave::Entity::Sentinel;
+	if (!inBounds(index)) return false;
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	if (!S::hasBubble(ent)) return false;
+	S::clearBubble(ent);
+	return true;
+}
+
+bool Cave::Map::absorbShelledExplosion(const int& index) {
+	using S = Cave::Entity::Shelled;
+	if (!inBounds(index)) return false;
+	if (getEntityType(index) != Cave::Entity::Type::Shelled) return false;
+	if (!S::isShielded(caveEntities[static_cast<size_t>(index)])) return false;
+	shelledBecomeBare(index);
+	return true;
+}
+
+bool Cave::Map::absorbFunnelCrazedExplosion(const int& index) {
+	return inBounds(index)
+		&& getEntityType(index) == Cave::Entity::Type::FunnelCrazed;
+}
+
+void Cave::Map::shelledBecomeBare(const int& index) {
+	using S = Cave::Entity::Shelled;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Shelled) return;
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	ent.removeTrait(Cave::Entity::Trait::Pushable);
+	ent.removeTrait(Cave::Entity::Trait::Slippery);
+	ent.clearTransition();
+	ent.falling = false;
+	ent.fallPending = false;
+	ent.airborne = false;
+	ent.moving = false;
+	S::setMode(ent, S::MODE_BARE);
+	ent.extra = 0;
+	ent.setAnimation(S::bareAnimation());
+}
+
+void Cave::Map::createViroBurst(const int& index) {
+	if (!inBounds(index)) return;
+	caveEntities[static_cast<size_t>(index)].viroInfectFrames = 0;
+	caveEntities[static_cast<size_t>(index)].viroInfestOverlay = -1;
+
+	std::vector<int> cells;
+	cells.reserve(m_explosionOffsets.size());
+	for (int offset : m_explosionOffsets)
+		cells.push_back(index + offset);
+	detonateCells(index, cells, false, false, false, true);
+}
+
+void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion, bool pyrozoExplosion, bool viroExplosion) {
 	std::vector<int> bombIndices;
 	std::vector<int> fusion2Indices;
 	std::vector<int> wormFollowup;
@@ -215,20 +293,25 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 		if (dx > 2 || dy > 2) continue;
 
 		if (hasTrait(Cave::Entity::Trait::Indestructible, explosionIndex)) {
+			// Survivor stays, but logged surface elixir in the blast is destroyed.
+			clearCoveredElixirSurface(explosionIndex);
 			continue;
 		}
 
 		if (getEntityType(explosionIndex) == Cave::Entity::Type::Jim && isJimHazardImmune(explosionIndex)) {
+			clearCoveredElixirSurface(explosionIndex);
 			continue;
 		}
 
-		if (isFusion3Armored(explosionIndex)) {
+		// Infected Fusion 3 / Shelled must die in the viro burst (armor/shell do not absorb it).
+		if (!viroExplosion && isFusion3Armored(explosionIndex)) {
 			int previousIndex = getIndex(explosionIndex, caveEntities[explosionIndex].getPreviousDirection());
 			if (previousIndex != OUT_OF_BOUNDS_INDEX) {
 				caveEntities[previousIndex].terminatePreviousTransition();
 			}
 			caveEntities[explosionIndex].terminateCurrentTransition();
 			damageFusion3(explosionIndex);
+			clearCoveredElixirSurface(explosionIndex);
 			continue;
 		}
 
@@ -240,8 +323,22 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 		// ghosts would otherwise transfer onto the explosion / covered water).
 		caveEntities[explosionIndex].clearTransition();
 
-		if (absorbObsidianExplosion(explosionIndex))
+		if (absorbObsidianExplosion(explosionIndex)) {
+			clearCoveredElixirSurface(explosionIndex);
 			continue;
+		}
+		if (absorbSentinelBubbleExplosion(explosionIndex)) {
+			clearCoveredElixirSurface(explosionIndex);
+			continue;
+		}
+		if (!viroExplosion && absorbShelledExplosion(explosionIndex)) {
+			clearCoveredElixirSurface(explosionIndex);
+			continue;
+		}
+		if (absorbFunnelCrazedExplosion(explosionIndex)) {
+			clearCoveredElixirSurface(explosionIndex);
+			continue;
+		}
 
 		Cave::Entity::Type type = getEntityType(explosionIndex);
 		const bool playerPilotShip = Cave::Entity::isActiveJimlinShip(type)
@@ -259,6 +356,8 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 			setEntity(explosionIndex, Cave::Entity::CaveGullExplosion());
 		else if (pyrozoExplosion)
 			setEntity(explosionIndex, Cave::Entity::PyrozoExplosion());
+		else if (viroExplosion)
+			setEntity(explosionIndex, Cave::Entity::ViroExplosion());
 		else {
 			// Check before setEntity covers water under the blast.
 			const bool underwater = isWaterCell(explosionIndex);
@@ -266,6 +365,8 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 			caveEntities[explosionIndex].extra = 0;
 		}
 		clearMimicTurnOverlay(explosionIndex);
+		caveEntities[static_cast<size_t>(explosionIndex)].viroInfectFrames = 0;
+		caveEntities[static_cast<size_t>(explosionIndex)].viroInfestOverlay = -1;
 
 		if (type == Cave::Entity::Type::Jim || playerPilotShip)
 			killedPlayer = true;

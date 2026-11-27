@@ -199,6 +199,29 @@ namespace Cave::Entity {
         Rose,
         RoseFly,
         PlantExplosion,
+        Puppeteer,
+        Squipus,
+        Buildit,
+        Patrol,
+        Quasar,
+        Sentinel,
+        Viro,
+        ViroExplosion,
+        Shelled,
+        Snow,
+        SnowBoulder,
+        Yeti,
+        Sleeper,
+        SnowStorm,
+        Nebula,
+        NebulaRegen,
+        Elixir,
+        Soul,
+        Funnel,
+        FunnelCrazed,
+        Mesmer,
+        Paragon,
+        Zohal,
     };
 
     inline bool isLandmine(Type type) {
@@ -206,7 +229,8 @@ namespace Cave::Entity {
     }
 
     inline bool isBoulder(Type type) {
-        return type == Type::Boulder || type == Type::MossyBoulder;
+        return type == Type::Boulder || type == Type::MossyBoulder
+            || type == Type::SnowBoulder;
     }
 
     inline bool isTrap(Type type) {
@@ -231,7 +255,8 @@ namespace Cave::Entity {
 
     inline bool isDirtLike(Type type) {
         return type == Type::Dirt || type == Type::Chum || type == Type::Magma
-            || type == Type::Moss;
+            || type == Type::Moss || type == Type::Snow || type == Type::Nebula
+            || type == Type::NebulaRegen;
     }
 
     inline bool isMacowEgg(Type type) {
@@ -412,6 +437,20 @@ namespace Cave::Entity {
         case Type::Parasite:
         case Type::Agent:
         case Type::RoseFly:
+        case Type::Puppeteer:
+        case Type::Squipus:
+        case Type::Patrol:
+        case Type::Quasar:
+        case Type::Sentinel:
+        case Type::Viro:
+        case Type::Shelled:
+        case Type::Yeti:
+        case Type::Sleeper:
+        case Type::SnowStorm:
+        case Type::Funnel:
+        case Type::FunnelCrazed:
+        case Type::Mesmer:
+        case Type::Zohal:
             return true;
         default:
             return false;
@@ -480,8 +519,11 @@ namespace Cave::Entity {
 
     /// @brief Monsters an empty trap can capture.
     inline bool isTrapCapturable(Type type) {
+        // Soul is not a combat monster, but empty traps still catch it.
+        if (type == Type::Soul) return true;
         if (!isMonster(type)) return false;
         switch (type) {
+        case Type::FunnelCrazed:
         case Type::God:
         case Type::Chaos:
         case Type::Charger:
@@ -539,7 +581,24 @@ namespace Cave::Entity {
     inline bool isDiamondTile(Type type) {
         return type == Type::Diamond
             || type == Type::FragileDiamond
-            || type == Type::HollowDiamond;
+            || type == Type::HollowDiamond
+            || type == Type::Paragon;
+    }
+
+    /// @brief Blast tiles that expose elixir surface when sitting above elixir body.
+    inline bool isExplosionTile(Type type) {
+        switch (type) {
+        case Type::Explosion:
+        case Type::CaveGullExplosion:
+        case Type::ChaosExplosion:
+        case Type::PyrozoExplosion:
+        case Type::ViroExplosion:
+        case Type::SingularityExplosion:
+        case Type::PlantExplosion:
+            return true;
+        default:
+            return false;
+        }
     }
 
     /// @brief Spinel / Hourglass / Emerald / Lapis — fallable, collectible, not inventory or score gems.
@@ -555,6 +614,7 @@ namespace Cave::Entity {
         return type == Type::Diamond
             || type == Type::FragileDiamond
             || type == Type::HollowDiamond
+            || type == Type::Paragon
             || type == Type::Ruby
             || type == Type::Pyrobe
             || type == Type::Key

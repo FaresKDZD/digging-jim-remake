@@ -10,6 +10,7 @@ void Image::Manager::loadAllImages() {
     loadTexture(Image::Texture::CaveNumbers, "./assets/textures/Cave/numbers.png");
     loadTexture(Image::Texture::CaveTiles, "./assets/textures/Cave/tiles.png");
     loadTexture(Image::Texture::CaveFireOverlay, "./assets/textures/Cave/fire_overlay.png");
+    loadTexture(Image::Texture::CaveFreezeOverlay, "./assets/textures/Cave/freeze_overlay.png");
     loadTexture(Image::Texture::CaveBreakOverlay, "./assets/textures/Cave/break_overlay.png");
     loadTexture(Image::Texture::CaveBreathOverlay, "./assets/textures/Cave/breath_overlay.png");
     loadTexture(Image::Texture::CaveParasiteOverlay, "./assets/textures/Cave/parasite_overlay.png");

@@ -87,6 +87,12 @@ public:
     /// @brief Run the game.
     bool run(const std::string& caveFile = "", int startCave = 1, bool editorMode = false, bool fullscreen = false, bool developerMode = false);
 
+    /// @brief Run Digjim Survival (open-world) mode.
+    bool runSurvival(bool fullscreen = true);
+
+    /// @brief True while Digjim Survival EXE is running.
+    bool survivalMode() const { return m_survivalMode; }
+
     /// @brief Returns the last fatal error message, if run() returned false.
     const std::string& lastError() const { return m_lastError; }
 
@@ -217,6 +223,9 @@ public:
     /// @brief Marked as exited from a cave.
     /// @return true if the game has been marked as exited from a cave.
     bool markedAsExitedFromCave();
+
+    /// @brief Clear the exited-from-cave flag (survival menu return).
+    void clearExitedFromCave();
 
     /// @brief Check whether game is in developer mode.
     /// @return true if the game is in developer mode, false otherwise
@@ -374,6 +383,9 @@ private:
 
     /// @brief Whether the game was launched from the editor
     bool m_editorMode = false;
+
+    /// @brief Digjim Survival open-world mode (third EXE).
+    bool m_survivalMode = false;
 
     /// @brief Cave filename to start from (editor mode only)
     std::string m_editorCaveFile = "";

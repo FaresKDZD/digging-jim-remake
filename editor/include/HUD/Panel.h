@@ -64,6 +64,26 @@ namespace HUD::Editor {
         static constexpr int AgentSlotX = 0, AgentSlotY = 32;
         static constexpr int GodSlotX = 1, GodSlotY = 32;
         static constexpr int JimlinSlotX = 2, JimlinSlotY = 32;
+        static constexpr int PuppeteerSlotX = 0, PuppeteerSlotY = 33;
+        static constexpr int SquipusSlotX = 1, SquipusSlotY = 33;
+        static constexpr int BuilditSlotX = 1, BuilditSlotY = 19;
+        static constexpr int PatrolSlotX = 0, PatrolSlotY = 34;
+        static constexpr int QuasarSlotX = 1, QuasarSlotY = 34;
+        static constexpr int SentinelSlotX = 2, SentinelSlotY = 34;
+        static constexpr int ViroSlotX = 0, ViroSlotY = 35;
+        static constexpr int ShelledSlotX = 1, ShelledSlotY = 35;
+        static constexpr int SnowSlotX = 2, SnowSlotY = 35;
+        static constexpr int SnowBoulderSlotX = 0, SnowBoulderSlotY = 36;
+        static constexpr int YetiSlotX = 1, YetiSlotY = 36;
+        static constexpr int SleeperSlotX = 2, SleeperSlotY = 36;
+        static constexpr int SnowStormSlotX = 0, SnowStormSlotY = 37;
+        static constexpr int NebulaSlotX = 1, NebulaSlotY = 37;
+        static constexpr int ElixirSlotX = 2, ElixirSlotY = 37;
+        static constexpr int SoulSlotX = 0, SoulSlotY = 38;
+        static constexpr int FunnelSlotX = 1, FunnelSlotY = 38;
+        static constexpr int MesmerSlotX = 2, MesmerSlotY = 38;
+        static constexpr int ParagonSlotX = 0, ParagonSlotY = 39;
+        static constexpr int ZohalSlotX = 1, ZohalSlotY = 39;
         static constexpr int GateSlotX = 0, GateSlotY = 17;
         static constexpr int JimlinBlockSlotX = 1, JimlinBlockSlotY = 17;
         static constexpr int JimlinShipSlotX = 2, JimlinShipSlotY = 17;
@@ -364,6 +384,13 @@ namespace HUD::Editor {
         /// @brief Tile renderer used to draw the 3×10 entity palette.
         Renderer::TileRenderer    m_tileRenderer;
 
+        /// @brief Elixir color-wave post-FX for the palette slot (mutable for const draw).
+        mutable sf::Shader                    m_elixirWaveShader;
+        mutable std::optional<sf::RenderTexture> m_elixirSlotRt;
+        mutable std::optional<sf::RenderTexture> m_elixirMaskRt;
+        mutable std::optional<sf::RenderTexture> m_elixirWaveRt;
+        bool                                  m_elixirWaveOk = false;
+
         /// @brief Grey background rectangle behind the entity palette.
         sf::RectangleShape        m_background;
 
@@ -412,7 +439,7 @@ namespace HUD::Editor {
 
         /// @brief Current scroll row offset for the entity palette.
         int                       m_scrollRow    = 0;
-        static constexpr int      TOTAL_PALETTE_ROWS   = 33;
+        static constexpr int      TOTAL_PALETTE_ROWS   = 40;
         static constexpr int      VISIBLE_PALETTE_ROWS = 10;
         static constexpr int      MAX_SCROLL_ROW       = TOTAL_PALETTE_ROWS - VISIBLE_PALETTE_ROWS;
 

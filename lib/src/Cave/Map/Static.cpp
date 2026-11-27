@@ -348,7 +348,12 @@ bool Cave::Map::tryCaptureMonsterInTrap(const int& trapIndex) {
 				&& face != Cave::Entity::Direction::RIGHT)
 				face = Cave::Entity::Direction::RIGHT;
 		}
-		setEntity(monster, Cave::Entity::Space());
+		// Capturing a Soul still on its birth cell restores surface elixir there.
+		if (type == Cave::Entity::Type::Soul
+			&& Cave::Entity::Soul::isOnBirthCell(caveEntities[monster], monster))
+			setEntity(monster, Cave::Entity::Elixir());
+		else
+			setEntity(monster, Cave::Entity::Space());
 		setEntity(trapIndex, Cave::Entity::TrapFilling());
 		caveEntities[trapIndex].spawnCredit = static_cast<int>(type);
 		caveEntities[trapIndex].extra = look;
@@ -759,7 +764,8 @@ void Cave::Map::updateCompressor(const int& index) {
 			return;
 		}
 		const bool preyOk = inBounds(prey)
-			&& Cave::Entity::isMonster(getEntityType(prey));
+			&& (Cave::Entity::isMonster(getEntityType(prey))
+				|| getEntityType(prey) == Cave::Entity::Type::Soul);
 		if (preyOk && !getEntityTransitioning(prey) && !getEntityTransitioning(index)) {
 			// Away-slide from the seat above, and into-slide under the compressor mouth.
 			Cave::Entity::Animation preyAnim = caveEntities[prey].getAnimation();
@@ -1072,22 +1078,31 @@ bool Cave::Map::isMonsterWalkable(const int& index) const {
 }
 
 void Cave::Map::coverPassableGate(const int& index) {
-	if (!isPassableGate(index) && getEntityType(index) != Cave::Entity::Type::Water)
+	const Cave::Entity::Type type = getEntityType(index);
+	const bool surfaceElixir = type == Cave::Entity::Type::Elixir && isElixirSurface(index);
+	if (!isPassableGate(index) && type != Cave::Entity::Type::Water && !surfaceElixir)
 		return;
 	if (static_cast<int>(m_coveredGate.size()) != width * height) {
 		m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	}
 	if (static_cast<int>(m_waterUnder.size()) != width * height)
 		m_waterUnder.assign(static_cast<size_t>(width * height), 0);
-	const bool hadWater = getEntityType(index) == Cave::Entity::Type::Water
+	if (static_cast<int>(m_elixirSurfaceUnder.size()) != width * height)
+		m_elixirSurfaceUnder.assign(static_cast<size_t>(width * height), 0);
+	const bool hadWater = type == Cave::Entity::Type::Water
 		|| m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Water
 		|| m_waterUnder[static_cast<size_t>(index)] != 0;
+	const bool hadElixir = surfaceElixir
+		|| m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Elixir
+		|| m_elixirSurfaceUnder[static_cast<size_t>(index)] != 0;
 	m_coveredGate[static_cast<size_t>(index)] = caveEntities[index];
 	// Never stash leave-slide ghosts — restoring after an explosion would replay them.
 	m_coveredGate[static_cast<size_t>(index)].clearTransition();
 	// Keep water under an open gate when the gate itself gets covered by an occupant.
 	if (hadWater)
 		m_waterUnder[static_cast<size_t>(index)] = 1;
+	if (hadElixir)
+		m_elixirSurfaceUnder[static_cast<size_t>(index)] = 1;
 }
 
 bool Cave::Map::restoreCoveredGate(const int& index) {
@@ -1118,8 +1133,40 @@ bool Cave::Map::restoreCoveredWater(const int& index) {
 	return true;
 }
 
+bool Cave::Map::restoreCoveredElixir(const int& index) {
+	if (!inBounds(index)) return false;
+	if (index >= static_cast<int>(m_coveredGate.size())) return false;
+	if (m_coveredGate[static_cast<size_t>(index)].getType() != Cave::Entity::Type::Elixir)
+		return false;
+	caveEntities[index] = m_coveredGate[static_cast<size_t>(index)];
+	caveEntities[index].clearTransition();
+	m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+	if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+		m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
+	return true;
+}
+
+void Cave::Map::clearCoveredElixirSurface(const int& index) {
+	if (!inBounds(index)) return;
+	if (index < static_cast<int>(m_coveredGate.size())
+		&& m_coveredGate[static_cast<size_t>(index)].getType()
+			== Cave::Entity::Type::Elixir)
+		m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+	if (index < static_cast<int>(m_elixirSurfaceUnder.size()))
+		m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
+}
+
 bool Cave::Map::restoreCoveredPassable(const int& index) {
-	return restoreCoveredGate(index) || restoreCoveredWater(index);
+	return restoreCoveredGate(index) || restoreCoveredWater(index) || restoreCoveredElixir(index);
+}
+
+bool Cave::Map::isElixirSurfaceUnder(const int& index) const {
+	if (!inBounds(index)) return false;
+	if (index < static_cast<int>(m_elixirSurfaceUnder.size())
+		&& m_elixirSurfaceUnder[static_cast<size_t>(index)] != 0)
+		return true;
+	if (index >= static_cast<int>(m_coveredGate.size())) return false;
+	return m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Elixir;
 }
 
 bool Cave::Map::isWaterCell(const int& index) const {
@@ -1153,6 +1200,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	switch (type) {
 	case T::Boulder:
 	case T::MossyBoulder:
+	case T::SnowBoulder:
 	case T::MagicBoulder:
 	case T::HotBoulder:
 	case T::HotBoulderCracked:
@@ -1160,6 +1208,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::FragileDiamond:
 	case T::BreakingFragileDiamond:
 	case T::HollowDiamond:
+	case T::Paragon:
 	case T::Ore:
 	case T::OreTransformation:
 	case T::Bomb:
@@ -1183,11 +1232,13 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::JimlinShipInactive:
 	case T::KingShipInactive:
 	case T::Compressor:
+	case T::Soul:
 	case T::Fish:
 	case T::Coral:
 	case T::CoralBud:
 	case T::Rose:
 	case T::Landmine:
+	case T::Buildit:
 	case T::Fireball:
 	case T::StartDoor:
 	case T::StartDoorOpen:
@@ -1195,6 +1246,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::CaveGullExplosion:
 	case T::ChaosExplosion:
 	case T::PyrozoExplosion:
+	case T::ViroExplosion:
 	case T::PlantExplosion:
 	case T::SingularityExplosion:
 	case T::Detonator:
@@ -1234,6 +1286,39 @@ int Cave::Map::waterDrawFrame(const int& index) const {
 	if (isWaterSurface(index))
 		return Cave::Entity::Water::syncedSurfaceFrame();
 	return Cave::Entity::Water::BODY_FRAME;
+}
+
+bool Cave::Map::isElixirSurface(const int& index) const {
+	if (getEntityType(index) != Cave::Entity::Type::Elixir) return false;
+	const int above = getIndex(index, Cave::Entity::Direction::UP);
+	if (!inBounds(above)) return true;
+	const Cave::Entity::Type aboveType = getEntityType(above);
+	if (aboveType == Cave::Entity::Type::Elixir) return false;
+	if (aboveType == Cave::Entity::Type::Space) return true;
+	// Blast above opens the column — body elixir becomes a surface strip.
+	if (Cave::Entity::isExplosionTile(aboveType)) return true;
+	// Occupant covering the surface strip above us — we are body under that strip.
+	if (isElixirSurfaceUnder(above)) return false;
+	// Forming / still-on-birth Souls leave elixir below as solid body (no surface
+	// swap). Only free-roaming formed Souls match other monsters — surface stays.
+	if (aboveType == Cave::Entity::Type::Soul) {
+		const Cave::Entity::Base& soul = caveEntities[static_cast<size_t>(above)];
+		if (Cave::Entity::Soul::isForming(soul)
+			|| Cave::Entity::Soul::isOnBirthCell(soul, above))
+			return false;
+		return true;
+	}
+	if (Cave::Entity::isMonster(aboveType)) return true;
+	if (Cave::Entity::isPlayer(aboveType)) return true;
+	if (Cave::Entity::isJimlin(aboveType)) return true;
+	if (isFallableEntity(above)) return true;
+	return false;
+}
+
+int Cave::Map::elixirDrawFrame(const int& index) const {
+	if (isElixirSurface(index))
+		return Cave::Entity::Elixir::syncedSurfaceFrame();
+	return Cave::Entity::Elixir::BODY_FRAME;
 }
 
 void Cave::Map::beginPrivateGateOpen(Cave::Entity::Base& gate) {

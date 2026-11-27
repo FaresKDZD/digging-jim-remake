@@ -100,6 +100,12 @@ namespace Cave {
         static Cave::Entity::Base getTileEntity(const char& tile);
 
         /**
+         * @brief Map an entity type back to a raw tile id for save/export.
+         * Transient / player types (Jim, explosions, etc.) become Space.
+         */
+        static unsigned char getTileId(Cave::Entity::Type type);
+
+        /**
          * @brief Whether the tile is the start door.
          */
         static bool isStartDoor(const char& tile);

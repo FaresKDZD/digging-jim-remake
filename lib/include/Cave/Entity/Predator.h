@@ -56,6 +56,12 @@ namespace Cave::Entity {
             return Animation{ std::move(frames), 0 };
         }
 
+        static bool isPredatorTexture(int tex) {
+            return (tex >= FRAME_BASE_IDLE && tex < FRAME_BASE_IDLE + FRAME_COUNT_IDLE)
+                || (tex >= FRAME_BASE_AGGRO && tex < FRAME_BASE_AGGRO + FRAME_COUNT_AGGRO)
+                || (tex >= FRAME_BASE_TURN && tex < FRAME_BASE_TURN + FRAME_COUNT_TURN);
+        }
+
     private:
         static std::vector<int> framesFrom(int base, int count) {
             std::vector<int> frames;

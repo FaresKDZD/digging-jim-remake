@@ -171,6 +171,8 @@ namespace Cave {
         /// @brief True if this occupant can sit on covered water (not a solid).
         bool isWaterLoggable(const Cave::Entity::Base& entity) const;
         bool isWaterLoggable(const int& index) const;
+        /// @brief True if surface elixir is covered under an occupant at this cell.
+        bool isElixirSurfaceUnder(const int& index) const;
 
         Cave::Entity::Cosmic::Settings& cosmicSettings() { return m_cosmicSettings; }
         const Cave::Entity::Cosmic::Settings& cosmicSettings() const { return m_cosmicSettings; }
@@ -276,6 +278,14 @@ namespace Cave {
         /// @brief Run or stop in-editor physics simulation without leaving the editor.
         void setEditorSimulate(bool enabled);
 
+        /// @brief Clear Puppeteer possess modes/auras so the next Simulate starts clean.
+        void clearPuppeteerPossessState();
+
+        /// @brief Reset Quasar attack/beam so editor sim exit / restart leaves idle Quasars.
+        void clearQuasarAttackState();
+        /// @brief Reset Viro chase / infection leftovers when leaving editor simulate.
+        void clearViroSimState();
+
         /// @brief True while the editor Simulate toggle is active.
         bool isEditorSimulate() const { return m_editorSimulate; }
 
@@ -304,6 +314,25 @@ namespace Cave {
          */
         void prepareForPlay();
 
+        /// @brief Jim's current cell index (or OUT_OF_BOUNDS_INDEX).
+        int jimIndex() const { return m_jimIndex; }
+
+        /// @brief Export each cell as a raw tile id (Jim / transients become Space).
+        std::vector<char> exportTileData() const;
+
+        /**
+         * @brief Load a survival window and enter play immediately (no load animation).
+         * @param keepInventory When true, preserves carried items across a stream reload.
+         */
+        void survivalEnterPlay(const Cave::Properties* properties, const std::vector<char>& tileData, bool keepInventory = false);
+
+        /**
+         * @brief Seamlessly slide the live window by tileDx/tileDy without regenerating play state.
+         * Overlap keeps live entities (Jim transitions, etc.); new cells come from newTiles.
+         * @param newTiles Full VIEW window tile ids for the destination origin (same width/height).
+         */
+        void survivalShiftWindow(int tileDx, int tileDy, const std::vector<char>& newTiles);
+
         /// @brief Keep spinels removed across retries of the same cave; clear on cave change.
         void syncSpinelPersistence(int fileIndex, int caveNumber);
         /// @brief Replace taken spinels with Space (after generateMap / emerald restore).
@@ -324,21 +353,69 @@ namespace Cave {
         bool hasLavaTiles() const { return !m_lavaDraws.empty(); }
         /// @brief True if the water/lava wave post-FX pass should run.
         bool hasLiquidWaveFx() const { return hasWaterOverlays() || hasLavaTiles(); }
+        /// @brief True if any nebula tiles are queued for the nebula wave mask.
+        bool hasNebulaTiles() const { return !m_nebulaDraws.empty(); }
+        /// @brief True if the nebula color-wave post-FX pass should run.
+        bool hasNebulaWaveFx() const { return hasNebulaTiles(); }
+        /// @brief True if any elixir tiles are queued for the elixir wave mask.
+        bool hasElixirTiles() const { return !m_elixirDraws.empty(); }
+        /// @brief True if the elixir color-wave post-FX pass should run.
+        bool hasElixirWaveFx() const { return hasElixirTiles(); }
         /// @brief True if any aggro Agent wave centres are queued for the current frame.
         bool hasAgentWaveFx() const { return !m_agentWaveCenters.empty(); }
         /// @brief World-pixel centres of waving Agents (tile centres), capped for the shader.
         const std::vector<sf::Vector2f>& agentWaveCenters() const { return m_agentWaveCenters; }
+        /// @brief True if any Puppeteer possess waves are queued for the current frame.
+        bool hasPuppeteerWaveFx() const { return !m_puppeteerWaveCenters.empty(); }
+        /// @brief World-pixel centres of possessing Puppeteers / possessed monsters (tile centres).
+        const std::vector<sf::Vector2f>& puppeteerWaveCenters() const { return m_puppeteerWaveCenters; }
 
-        /// @brief One inventory row: placeable type, or TrapFull + contained monster/look.
+        /// @brief Directional wave strip along an active Quasar beam (origin → tip).
+        struct QuasarBeamWave {
+            sf::Vector2f origin{ 0.f, 0.f };
+            sf::Vector2f dir{ 0.f, 0.f };
+            float length = 0.f;
+        };
+        bool hasQuasarBeamWaveFx() const { return !m_quasarBeamWaves.empty(); }
+        const std::vector<QuasarBeamWave>& quasarBeamWaves() const { return m_quasarBeamWaves; }
+
+        /// @brief Expanding protect wave from a pulsing Sentinel (origin + 0..1 age).
+        struct SentinelWaveFx {
+            sf::Vector2f origin{ 0.f, 0.f };
+            float age = 0.f;
+        };
+        bool hasSentinelWaveFx() const { return !m_sentinelWaveFx.empty(); }
+        const std::vector<SentinelWaveFx>& sentinelWaveFx() const { return m_sentinelWaveFx; }
+
+        /// @brief Zohal boulder wave FX (origin + 0..1 age + mode: 0=release, 1=shrink).
+        struct ZohalBoulderWaveFx {
+            sf::Vector2f origin{ 0.f, 0.f };
+            float age = 0.f;
+            int mode = 0;
+        };
+        bool hasZohalBoulderWaveFx() const { return !m_zohalBoulderWaveFx.empty(); }
+        const std::vector<ZohalBoulderWaveFx>& zohalBoulderWaveFx() const {
+            return m_zohalBoulderWaveFx;
+        }
+
+        /// @brief One inventory stack: placeable type, or TrapFull + contained monster/look.
+        /// Same kind can appear as multiple rows; each stack holds up to STACK_MAX.
         struct InventorySlot {
+            static constexpr int STACK_MAX = 99;
+
             Cave::Entity::Type type = Cave::Entity::Type::NoType;
             int trapMonster = 0;
             int trapLook = 0;
+            /// @brief Items in this stack (1..STACK_MAX while present in inventoryOrder).
+            int count = 0;
 
-            bool operator==(const InventorySlot& other) const {
+            bool sameKind(const InventorySlot& other) const {
                 return type == other.type
                     && trapMonster == other.trapMonster
                     && trapLook == other.trapLook;
+            }
+            bool operator==(const InventorySlot& other) const {
+                return sameKind(other);
             }
             bool operator!=(const InventorySlot& other) const { return !(*this == other); }
         };
@@ -359,8 +436,14 @@ namespace Cave {
         InventorySlot inventorySelectedSlot() const;
         Cave::Entity::Type inventorySelectedType() const;
         void noteInventoryCollect(Cave::Entity::Type type);
+        /// @brief Collect a Buildit, stacking by type (trapLook = absolute frame on new stacks).
+        void noteInventoryCollectBuildit(int variant);
         void noteInventoryCollectTrap(const FullTrapPayload& payload);
         void pruneInventoryOrder();
+        /// @brief Pour later same-kind stacks into earlier incomplete ones (up to STACK_MAX).
+        void consolidateInventoryStacks();
+        /// @brief True when two inventory rows should merge into one stack.
+        static bool inventoryStacksMergeable(const InventorySlot& a, const InventorySlot& b);
         /// @brief Place the currently selected inventory item into an empty cell, if possible.
         bool tryPlaceSelectedInventory(const int& cell);
         /// @brief Construct a default monster entity for a type (inventory / trap icons).
@@ -369,6 +452,10 @@ namespace Cave {
         void drawWaterMask(sf::RenderTarget& target) const;
         /// @brief Draw blue quads at lava cell positions (B channel of the liquid wave mask).
         void drawLavaMask(sf::RenderTarget& target) const;
+        /// @brief Draw red quads at nebula cell positions (R channel of the nebula wave mask).
+        void drawNebulaMask(sf::RenderTarget& target) const;
+        /// @brief Draw red quads at elixir cell positions (R channel of the elixir wave mask).
+        void drawElixirMask(sf::RenderTarget& target) const;
         /// @brief Draw water tile sprites only (for edge-gap fill during the water wave pass).
         void drawWaterOverlays(sf::RenderTarget& target, sf::RenderStates states) const;
         /// @brief True during spawn / death-cover / respawn loading-tile animation.
@@ -877,7 +964,7 @@ namespace Cave {
         bool handleJimPush(const int& index, const int& inFront, const bool& collectMode, const Cave::Entity::Direction& direction);
 
         /// @brief Push into Gravel to dig it over DIG_TICKS; progress persists if push stops.
-        bool handleJimDigGravel(const int& index, const int& inFront, const Cave::Entity::Facing& facing);
+        bool handleJimDigGravel(const int& index, const int& inFront, const Cave::Entity::Facing& facing, const Cave::Entity::Direction& direction, bool collectMode);
         
         /**
          * @brief Handles Jim interacting with detonators.
@@ -981,6 +1068,52 @@ namespace Cave {
         void updateJimMagmaOverheat();
         /// @brief Fire overlay frame for current heat, or -1 if none.
         int jimMagmaFireOverlayFrame() const;
+        /// @brief Mark that Jim is digging snow this moment (traverse or collect-dig).
+        void noteJimSnowDig();
+        /// @brief After dig: wait DELAY_TICKS of empty Space, then start NebulaRegen.
+        void scheduleNebulaRegen(const int& cell);
+        /// @brief Tick empty-cell delay, then place NebulaRegen.
+        void updateNebulaRegenPending();
+        /// @brief Advance snow freeze / cool each render frame; locks movement at max cold.
+        void updateJimSnowFreeze();
+        /// @brief Freeze overlay frame for current cold, or -1 if none.
+        int jimFreezeOverlayFrame() const;
+        /// @brief True while Jim is immobilized after max snow freeze.
+        bool isJimFreezeLocked() const { return m_jimFreezeLockFrames > 0; }
+        /// @brief Per-Jimlin magma/snow climate (keyed by stuckTicks id, like breath).
+        struct JimlinClimate {
+            int magmaHeat = 0;
+            int magmaForced = 0;
+            int freezeCold = 0;
+            int freezeForced = 0;
+            int freezeLock = 0;
+            bool impactFreezeLatched = false;
+            int fireDrawFrame = -1;
+            int freezeDrawFrame = -1;
+            sf::Vector2f drawPos{ 0.f, 0.f };
+            int cell = -1;
+        };
+        JimlinClimate& jimlinClimateFor(const int& index);
+        const JimlinClimate* jimlinClimateForConst(const int& index) const;
+        void noteJimlinMagmaDig(const int& index);
+        void noteJimlinSnowDig(const int& index);
+        void noteJimlinDirtDig(const int& jimlinIndex, Cave::Entity::Type dugType);
+        void updateJimlinClimate();
+        bool isJimlinFreezeLocked(const int& index) const;
+        /// @brief Spawn a 3×3 freeze zone centred on a landed snow boulder.
+        void spawnSnowBoulderImpactFreeze(const int& center);
+        /// @brief Spawn a single-cell freeze trail tile (Yeti footprints).
+        void spawnYetiFreezeTrail(const int& cell);
+        /// @brief Spawn a 9×9 freeze zone centred on a Snow Storm burst.
+        void spawnSnowStormFreeze(const int& center);
+        /// @brief Tick impact zones, apply Jim/monster freeze, build draw lists.
+        void updateImpactFreeze();
+        /// @brief True if this cell lies in any active snow-boulder impact freeze zone.
+        bool cellInImpactFreezeZone(const int& index) const;
+        /// @brief True while a monster is immobilized by an impact freeze zone.
+        bool isMonsterImpactFrozen(const int& index) const;
+        /// @brief Monsters that ignore impact / trail freeze immobilization.
+        bool isImpactFreezeImmune(Cave::Entity::Type type) const;
         /// @brief True if a creature can breathe at this cell (air, surface water, gate, ship).
         bool isJimBreathable(const int& index) const;
         /// @brief Advance Jim + Jimlin underwater breath / refill; drowns at max.
@@ -1119,6 +1252,9 @@ namespace Cave {
          * @param index The entity index of the Protozo.
          */
         void updateProtoza(const int& index);
+        void updateYeti(const int& index);
+        void updateSleeper(const int& index);
+        void updateSnowStorm(const int& index);
         void updatePyrozo(const int& index);
         void updatePegul(const int& index);
         bool tryPegulFuseHunt(const int& index);
@@ -1217,9 +1353,14 @@ namespace Cave {
         void coverPassableGate(const int& index);
         bool restoreCoveredGate(const int& index);
         bool restoreCoveredWater(const int& index);
+        bool restoreCoveredElixir(const int& index);
+        /// @brief Drop covered surface elixir without restoring it (blast survivors).
+        void clearCoveredElixirSurface(const int& index);
         bool restoreCoveredPassable(const int& index);
         bool isWaterSurface(const int& index) const;
         int waterDrawFrame(const int& index) const;
+        bool isElixirSurface(const int& index) const;
+        int elixirDrawFrame(const int& index) const;
         void openPrivateGates();
         void beginPrivateGateOpen(Cave::Entity::Base& gate);
         void beginPrivateGateClose(Cave::Entity::Base& gate);
@@ -1261,6 +1402,78 @@ namespace Cave {
         void updateButterflyRelease(const int& index);
         void updateButterfly(const int& index);
         void updateJelly(const int& index);
+        void updateZohal(const int& index);
+        /// @brief Nearest path-reachable empty perch above Jim (same column).
+        int pickZohalAboveJimGoal(const int& from);
+        /// @brief Lay a Boulder into the empty cell below when standing above Jim.
+        bool tryZohalLayBoulder(const int& index);
+        void updateSoul(const int& index);
+        void updateFunnel(const int& index);
+        void updateFunnelCrazed(const int& index);
+        void updateMesmer(const int& index);
+        /// @brief Space/Water teleport destination biased toward / ahead of Jim.
+        int pickMesmerTeleportDest(const int& from) const;
+        /// @brief Leave-cell warp after Mesmer teleport-out animation finishes.
+        bool warpMesmer(const int& index, const int& dest);
+        /// @brief Absorb an adjacent Soul under the Funnel (Souls pathfind in on their own).
+        bool funnelTrySuckSoul(const int& index);
+        /// @brief True if a formed Soul in range is pathing toward this Funnel.
+        bool funnelHasIncomingSoul(const int& index) const;
+        /// @brief Jelly wander that plans through Souls and steps onto them to collect.
+        void funnelWanderTowardRandomEmpty(const int& index);
+        /// @brief Path to Empty goal treating formed Souls as walkable corridors.
+        Cave::Entity::Direction findPathThroughEmptyAllowingSouls(const int& index, const int& goal);
+        /// @brief Step Funnel: Empty move, or walk onto a Soul and absorb it.
+        bool funnelTryWanderStep(const int& index, const Cave::Entity::Direction& dir);
+        void funnelBecomeCrazed(const int& index);
+        void funnelFinishBecomeCrazed(const int& index);
+        void funnelCrazedBecomeNormal(const int& index);
+        void funnelFinishBecomeNormal(const int& index);
+        /// @brief Reset Funnel mid-absorb / crazed leftovers when leaving Simulate.
+        void clearFunnelSimState();
+        /// @brief Chance for elixir surface tiles to become a forming Soul in place.
+        void updateElixirSoulSpawns();
+        void updateSquipus(const int& index);
+        void updatePatrol(const int& index);
+        void updateQuasar(const int& index);
+        /// @brief Orthogonal LOS for Quasar: Empty + open gates only.
+        Cave::Entity::Direction quasarLineOfSightDirection(const int& index) const;
+        /// @brief True if the beam may occupy this cell (passes monsters/Jim/gates; stops on solid/Charger).
+        bool quasarBeamCanEnter(const int& cell) const;
+        /// @brief Cells from one step in `dir` through open line until a solid/Charger.
+        void collectQuasarBeamCells(const int& origin, Cave::Entity::Direction dir, std::vector<int>& out) const;
+        int quasarBeamFrame(const Cave::Entity::Base& ent) const;
+        /// @brief During BEAM_KILL, explode monsters/Jim/jimlins along active beams.
+        void updateQuasarBeamKills();
+        void updateSentinel(const int& index);
+        /// @brief Expand pulsing Sentinel waves and grant bubbles (after entity moves).
+        void updateSentinelPulses();
+        /// @brief Advance bubble intro / hold / outro on protected monsters.
+        void updateSentinelBubbles();
+        void applySentinelBubble(const int& cell);
+        void updateViro(const int& index);
+        void updateViroChaseHalfTick();
+        /// @brief Tick infection timers, one-shot infest overlays, and riding sprites.
+        void updateViroInfections();
+        bool tryViroMount(const int& index, const int& host);
+        bool tryViroChaseStep(const int& index, Cave::Entity::Direction dir, int host);
+        void transferViroOver(const int& from, const int& to);
+        bool viroCanDetectPrey(const int& index, const int& prey);
+        bool isViroInfectable(Cave::Entity::Type type) const;
+        int nearestViroPrey(const int& from) const;
+        void createViroBurst(const int& index);
+        void updateShelled(const int& index);
+        void shelledBecomeBare(const int& index);
+        bool absorbShelledExplosion(const int& index);
+        /// @brief Crazed Funnel survives any blast it is in (including as origin).
+        bool absorbFunnelCrazedExplosion(const int& index);
+        /// @brief Random water Empty reachable from self without leaving water.
+        int pickRandomWaterEmpty(const int& self) const;
+        /// @brief Jelly-style wander, constrained to one contiguous water body.
+        void wanderTowardRandomWaterEmpty(const int& index, int holdTicks);
+        /// @brief Path through water cells only (goal may be Jim on water).
+        Cave::Entity::Direction findPathThroughWater(const int& index, const int& goal, bool allowOccupiedPlan);
+        bool sameWaterBody(const int& a, const int& b) const;
         void updateParasite(const int& index);
         void updateParasiteChaseHalfTick();
         void updateParasiteOverlays();
@@ -1297,6 +1510,11 @@ namespace Cave {
         void updateMimic(const int& index);
         void updateShade(const int& index);
         void updateAgent(const int& index);
+        void updatePuppeteer(const int& index);
+        void updatePuppeteerPossessed(const int& index);
+        void puppeteerBeginPossess(const int& index);
+        void puppeteerEndPossess(const int& index);
+        void puppeteerAdvanceAurasForOwner(const int& owner);
         void agentDetonateMovers(const int& index);
         /// @brief After all AI moves this tick: aggro Agents kill movers in their 11x11.
         void updateAgentWaveKills();
@@ -2207,9 +2425,20 @@ namespace Cave {
 
         bool isOpenForFall(const int& index) const;
 
+        /// @brief Half-speed crushables (Pyram / Caterpillar / Fusion5 / Patrol):
+        /// fallables must not wait out their long slides before crushing or entering.
+        bool isHalfSpeedCrushTarget(Cave::Entity::Type type) const;
+
+        /// @brief Empty cell whose away ghost is a half-speed crushable vacating.
+        bool isHalfSpeedCrushAwayGhost(const int& cell) const;
+
         /// @brief Fallable still sitting in the gravity-source cell of an empty hole.
         /// @return That fallable's index, or OUT_OF_BOUNDS_INDEX.
         int fallableReservingCell(const int& cell) const;
+
+        /// @brief Airborne fallable ahead that shares this faller's gravity (same shaft).
+        /// Opposite gravity (magic up vs normal down) is a head-on meeting — land/slip.
+        bool isCoFallingCompanion(const int& faller, const int& ahead) const;
 
         bool handleEntityFalling(const int& index, const int& ahead, const Cave::Entity::Direction& gravity);
 
@@ -2293,10 +2522,12 @@ namespace Cave {
         void createHorizontalExplosion(const int& index);
         void createRubyExplosion(const int& index);
         void createSingularityExplosion(const int& index);
-        void detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion = false, bool pyrozoExplosion = false);
+        void detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion = false, bool pyrozoExplosion = false, bool viroExplosion = false);
 
         /// @brief Intact obsidian cracks instead of exploding. Returns true if the cell absorbed the blast.
         bool absorbObsidianExplosion(const int& index);
+        /// @brief Consume a Sentinel protect bubble instead of destroying the entity.
+        bool absorbSentinelBubbleExplosion(const int& index);
         
         /**
          * @brief Updates the texture (animation) of a tube entity based on adjacent walls.
@@ -2400,6 +2631,7 @@ namespace Cave {
             std::vector<Cave::Entity::Base> entities;
             std::vector<Cave::Entity::Base> coveredGate;
             std::vector<char> waterUnder;
+            std::vector<char> elixirSurfaceUnder;
             std::vector<Cave::Entity::Base> cosmicUnder;
             std::vector<Cave::Entity::Base> cosmicOver;
             std::vector<InventorySlot> inventoryOrder;
@@ -2407,6 +2639,7 @@ namespace Cave {
             int hollowCarried = 0;
             int timeBombsCarried = 0;
             int landminesCarried = 0;
+            int builditsCarried = 0;
             int keysCarried = 0;
             int macowEggsCarried = 0;
             int macowCookedEggsCarried = 0;
@@ -2417,6 +2650,7 @@ namespace Cave {
             int jimLapisFrames = 0;
             int jimParasiteFrames = 0;
             int jimMagmaHeat = 0;
+            int jimFreezeCold = 0;
             BreathMeter jimBreath{};
             bool magicWallStarted = false;
             int magicWallTimer = 0;
@@ -2442,6 +2676,7 @@ namespace Cave {
         /// @brief Time bombs currently carried by Jim.
         int m_timeBombsCarried = 0;
         int m_landminesCarried = 0;
+        int m_builditsCarried = 0;
 
         /// @brief Keys currently carried by Jim (consumed when unlocking a Lock).
         int m_keysCarried = 0;
@@ -2480,11 +2715,67 @@ namespace Cave {
         int m_jimMagmaFireDrawFrame = -1;
         sf::Vector2f m_jimMagmaFireDrawPos{ 0.f, 0.f };
 
+        /// @brief Snow dig freeze (0..Jim::FREEZE_COLD_MAX). Cools at 4× when not digging snow.
+        int m_jimFreezeCold = 0;
+        /// @brief Forced freezing frames after a collect-dig that clears snow without a slide.
+        int m_jimFreezeForcedFrames = 0;
+        /// @brief Remaining immobilized frames after hitting max freeze (0 = free to move).
+        int m_jimFreezeLockFrames = 0;
+        /// @brief World-space draw pos/frame for the freeze overlay (-1 frame = hidden).
+        int m_jimFreezeDrawFrame = -1;
+        sf::Vector2f m_jimFreezeDrawPos{ 0.f, 0.f };
+
+        /// @brief Frost field: radius 1 = 3×3 (snow boulder), 0 = single tile (Yeti trail).
+        /// Snow Storm uses expand/hold/shrink for an in→out appear and in→out clear wave.
+        struct ImpactFreezeZone {
+            int center = -1;
+            int age = 0;
+            int radius = 1;
+            int expandFrames = 0;
+            int holdFrames = 0;
+            int shrinkFrames = 0;
+            bool convertTerrain = false;
+            int lastGrowRadius = -1;
+
+            int totalFrames() const {
+                return expandFrames + holdFrames + shrinkFrames;
+            }
+        };
+        /// @brief Current grow radius (Chebyshev) for an expanding / holding zone.
+        int impactFreezeGrowRadius(const ImpactFreezeZone& z) const;
+        /// @brief Cleared inner radius during shrink (-1 = none cleared yet).
+        int impactFreezeClearRadius(const ImpactFreezeZone& z) const;
+        /// @brief True if this cell is inside the zone's currently active frost.
+        bool impactFreezeCellActive(const ImpactFreezeZone& z, int cell) const;
+        /// @brief Dirt/Moss/Magma → Snow when a storm wave first covers the cell.
+        void convertTerrainUnderSnowStormWave(const ImpactFreezeZone& z, int growRadius);
+        /// @brief Boulder/Mossy/Hot → SnowBoulder while in active storm frost (incl. after rolling in).
+        void convertBouldersUnderSnowStormFreeze(const ImpactFreezeZone& z);
+        std::vector<ImpactFreezeZone> m_impactFreezeZones;
+        /// @brief Per-cell remaining monster freeze frames from impact zones.
+        std::vector<int> m_impactMonsterFreeze;
+        /// @brief Prevents re-freezing Jim until he leaves all impact zones.
+        bool m_jimImpactFreezeLatched = false;
+        /// @brief Frozen monsters: texture + world pos for blue wash / frost overlay.
+        /// Genom packs look | LOOK_VALID in genomLook so every layer can be washed.
+        struct MonsterFreezeDraw {
+            float x = 0.f;
+            float y = 0.f;
+            int tex = -1;
+            int genomLook = 0;
+            int genomFrame = 0;
+        };
+        std::vector<MonsterFreezeDraw> m_impactMonsterFreezeDraws;
+
         /// @brief Jim's underwater breath meter.
         BreathMeter m_jimBreath;
         /// @brief Jimlin breath meters keyed by stuckTicks id.
         std::unordered_map<int, BreathMeter> m_jimlinBreath;
         int m_nextJimlinBreathId = 1;
+        /// @brief Jimlin magma/snow climate keyed by the same stuckTicks id.
+        std::unordered_map<int, JimlinClimate> m_jimlinClimate;
+        /// @brief Jimlin climate overlays to draw this frame (filled by updateJimlinClimate).
+        std::vector<JimlinClimate> m_jimlinClimateDraws;
 
         /// @brief Water / breath / gate overlays drawn above tiles/cosmic (world px + tile frame).
         struct WaterDraw {
@@ -2496,10 +2787,20 @@ namespace Cave {
             int tox = 0, toy = 0, tow = 32, toh = 32;
             /// @brief Vertex/sprite tint (Fish / Genom trap underlays).
             sf::Color tint = sf::Color::White;
+            /// @brief Clockwise degrees (0/90/180/270) for Quasar body/beam overlays.
+            int rot = 0;
         };
         std::vector<WaterDraw> m_waterDraws;
         /// @brief Lava cells for the liquid-wave B-channel mask (world px; frame unused).
         std::vector<WaterDraw> m_lavaDraws;
+        /// @brief Nebula cells for the nebula color-wave mask (world px; frame unused).
+        std::vector<WaterDraw> m_nebulaDraws;
+        /// @brief Elixir cells for the elixir color-wave mask (world px; frame unused).
+        std::vector<WaterDraw> m_elixirDraws;
+        /// @brief Elixir surface strip restamped above Space (alpha shows empty behind).
+        std::vector<WaterDraw> m_elixirSurfaceDraws;
+        /// @brief Forming Soul overlay drawn above solid elixir body underlay.
+        std::vector<WaterDraw> m_soulFormDraws;
         std::vector<WaterDraw> m_breathDraws;
         /// @brief Gates drawn above water and above occupants standing on open gates.
         std::vector<WaterDraw> m_gateDraws;
@@ -2513,22 +2814,58 @@ namespace Cave {
         std::vector<WaterDraw> m_trapMonsterDraws;
         /// @brief Transparent trap cage drawn above the contained monster underlay.
         std::vector<WaterDraw> m_trapCageDraws;
+        /// @brief TrapOpen release anim — with cages, under surface elixir (not cosmic).
+        std::vector<WaterDraw> m_trapOpenDraws;
         /// @brief Gravel break overlays (progress > 0), drawn above the gravel tile.
         std::vector<WaterDraw> m_gravelBreakDraws;
+        /// @brief Ground frost overlays for active snow-boulder impact zones (frames 0–1).
+        std::vector<WaterDraw> m_impactFreezeZoneDraws;
+        /// @brief Fallables in frost cells, redrawn above frost so they slide over it.
+        std::vector<MonsterFreezeDraw> m_impactFreezeFallableOverdraws;
+        /// @brief Rotated Quasar body while winding up / beaming / winding down.
+        std::vector<WaterDraw> m_quasarBodyDraws;
+        /// @brief Quasar beam overlays drawn above tiles/monsters along the shot line.
+        std::vector<WaterDraw> m_quasarBeamDraws;
+        /// @brief Directional wave FX strips for active Quasar beams.
+        std::vector<QuasarBeamWave> m_quasarBeamWaves;
+        /// @brief Pulsing Sentinel wave FX (centre + age).
+        std::vector<SentinelWaveFx> m_sentinelWaveFx;
+        /// @brief Zohal-laid boulder release / shrink waves (centre + age + mode).
+        std::vector<ZohalBoulderWaveFx> m_zohalBoulderWaveFx;
+        /// @brief Shrink waves that outlive the boulder after mid-effect removal.
+        struct ZohalOrphanWave {
+            sf::Vector2f origin{ 0.f, 0.f };
+            int startFrame = 0;
+            int mode = 1;
+        };
+        std::vector<ZohalOrphanWave> m_zohalOrphanWaves;
+        /// @brief Sentinel bubble overlays drawn above protected monsters.
+        std::vector<WaterDraw> m_sentinelBubbleDraws;
+        /// @brief One-shot Viro infest overlays glued to infected hosts.
+        std::vector<WaterDraw> m_viroInfestDraws;
         /// @brief World-pixel centres of Agents currently emitting wave FX.
         std::vector<sf::Vector2f> m_agentWaveCenters;
+        std::vector<sf::Vector2f> m_puppeteerWaveCenters;
         /// @brief Agent cells that were in MODE_AGGRO last tick (detect mid-aggro death).
         std::vector<int> m_agentAggroIndices;
+        /// @brief Ability-active cells last tick (fade SFX if they die and none remain).
+        std::vector<int> m_quasarBeamSoundIndices;
+        std::vector<int> m_sentinelPulseSoundIndices;
+        std::vector<int> m_puppeteerPossessSoundIndices;
         /// @brief Gravel cells that finished digging last tick — cleared next frame so overlay shows.
         std::vector<int> m_gravelClearPending;
+        /// @brief Per-cell remaining empty delay ticks before NebulaRegen (0 = none).
+        std::vector<int> m_nebulaRegenPending;
 
         /// @brief Space and a direction into a gate were both held on the previous Jim tick.
         bool m_jimGateComboHeld = false;
 
-        /// @brief Open gates / water hidden under an occupant, indexed like caveEntities.
+        /// @brief Open gates / water / surface elixir hidden under an occupant, indexed like caveEntities.
         std::vector<Cave::Entity::Base> m_coveredGate;
         /// @brief Water remains under a covered open gate after the gate itself is covered.
         std::vector<char> m_waterUnder;
+        /// @brief Surface elixir remains under an occupant that walked onto the strip.
+        std::vector<char> m_elixirSurfaceUnder;
         std::vector<Cave::Entity::Base> m_cosmicUnder;
         std::vector<Cave::Entity::Base> m_cosmicOver;
         bool m_cosmicGenesis = false;
@@ -2592,6 +2929,9 @@ namespace Cave {
 
         /// @brief Whether the diamond quota has been reached.
         bool m_quotaReached;
+
+        /// @brief When true, generateMap skips GameSignal::CaveLoad (survival stream reload).
+        bool m_suppressLoadSignal = false;
 
         /// @brief The speed the camera will move toward the target position.
         int m_cameraSpeed;

@@ -39,6 +39,9 @@ std::vector<int> Cave::Map::preUpdateCaveEntities() {
 				|| overType == Cave::Entity::Type::MimicTurn)
 				continue;
 		}
+		// Hold host still while Viro slides onto it (cosmic mount overlay).
+		if (Cave::Entity::Viro::isMounting(caveEntities[static_cast<size_t>(index)]))
+			continue;
 		// Compressor prey: stay put after TrapOpen clears until the suck starts.
 		{
 			const int below = getIndex(index, Cave::Entity::Direction::DOWN);
@@ -120,6 +123,9 @@ void Cave::Map::updateCaveEntities(const std::vector<int> indicies) {
 		if (m_game->soundManager.isPlaying(Sound::Effect::Wawa))
 			m_game->soundManager.stop(Sound::Effect::Wawa);
 		m_game->soundManager.fadeOut(Sound::Effect::Agent);
+		m_game->soundManager.fadeOut(Sound::Effect::Puppeteer);
+		m_game->soundManager.fadeOut(Sound::Effect::Quasar);
+		m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
 		return;
 	}
 
@@ -186,37 +192,62 @@ void Cave::Map::updateCaveEntities(const std::vector<int> indicies) {
 		m_game->soundManager.stop(Sound::Effect::Amoeba);
 	}
 
-	// Agent emit SFX: let natural aggro end keep the clip's baked fade-out.
-	// Soft-cut when an aggro Agent dies, on pass / load / end — but NOT on Fail
-	// (keep playing through the death screen until Enter restarts → End/Load).
+	// Ability SFX: let natural ability end keep the clip's baked fade-out.
+	// Soft-cut when the emitter dies (and none remain), or on pass / load / end —
+	// but NOT on Fail (keep playing through the death screen until Enter restarts).
 	{
 		using A = Cave::Entity::Agent;
+		using Q = Cave::Entity::Quasar;
+		using S = Cave::Entity::Sentinel;
+		using P = Cave::Entity::Puppeteer;
 		std::vector<int> currentAggro;
+		std::vector<int> currentQuasarBeam;
+		std::vector<int> currentSentinelPulse;
+		std::vector<int> currentPuppeteerPossess;
 		currentAggro.reserve(m_agentAggroIndices.size());
+		currentQuasarBeam.reserve(m_quasarBeamSoundIndices.size());
+		currentSentinelPulse.reserve(m_sentinelPulseSoundIndices.size());
+		currentPuppeteerPossess.reserve(m_puppeteerPossessSoundIndices.size());
 		if (m_state == Cave::State::Play
 			|| m_state == Cave::State::Pause
 			|| m_state == Cave::State::Fail) {
 			for (int i = 0; i < width * height; ++i) {
-				if (A::isAggroPhase(caveEntities[static_cast<size_t>(i)]))
+				const Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+				if (A::isAggroPhase(ent))
 					currentAggro.push_back(i);
+				if (Q::isBeamActive(ent))
+					currentQuasarBeam.push_back(i);
+				if (S::isPulsing(ent))
+					currentSentinelPulse.push_back(i);
+				if (P::isPossessWaving(ent))
+					currentPuppeteerPossess.push_back(i);
 			}
 		}
 
-		bool aggroAgentDied = false;
-		for (int prev : m_agentAggroIndices) {
-			if (!inBounds(prev) || getEntityType(prev) != Cave::Entity::Type::Agent) {
-				aggroAgentDied = true;
-				break;
+		auto anyDied = [this](const std::vector<int>& prev, Cave::Entity::Type type) {
+			for (int p : prev) {
+				if (!inBounds(p) || getEntityType(p) != type)
+					return true;
 			}
-		}
+			return false;
+		};
 
 		const bool forcedCut = m_state != Cave::State::Play
 			&& m_state != Cave::State::Pause
 			&& m_state != Cave::State::Fail;
-		if (forcedCut || (aggroAgentDied && currentAggro.empty()))
+		if (forcedCut || (anyDied(m_agentAggroIndices, Cave::Entity::Type::Agent) && currentAggro.empty()))
 			m_game->soundManager.fadeOut(Sound::Effect::Agent);
+		if (forcedCut || (anyDied(m_quasarBeamSoundIndices, Cave::Entity::Type::Quasar) && currentQuasarBeam.empty()))
+			m_game->soundManager.fadeOut(Sound::Effect::Quasar);
+		if (forcedCut || (anyDied(m_sentinelPulseSoundIndices, Cave::Entity::Type::Sentinel) && currentSentinelPulse.empty()))
+			m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
+		if (forcedCut || (anyDied(m_puppeteerPossessSoundIndices, Cave::Entity::Type::Puppeteer) && currentPuppeteerPossess.empty()))
+			m_game->soundManager.fadeOut(Sound::Effect::Puppeteer);
 
 		m_agentAggroIndices = std::move(currentAggro);
+		m_quasarBeamSoundIndices = std::move(currentQuasarBeam);
+		m_sentinelPulseSoundIndices = std::move(currentSentinelPulse);
+		m_puppeteerPossessSoundIndices = std::move(currentPuppeteerPossess);
 	}
 
 	if (!editorIdle() && (m_state == Cave::State::Play || m_state == Cave::State::Pass)) {
@@ -238,10 +269,19 @@ void Cave::Map::updateFallableEntities(const std::vector<int>& indicies) {
 			updateEntityAnimation(index);
 			continue;
 		}
+		if (isMonsterImpactFrozen(index)) {
+			updateEntityAnimation(index);
+			continue;
+		}
 		// Bubbled prey: fall like a boulder, keep anim, no AI.
 		// updateFallableEntity already advances animation once — don't double it.
 		if (isHiveBubbled(index)) {
 			updateFallableEntity(index);
+			continue;
+		}
+		// Fallables (e.g. Patrol) must still use possess hunt AI, not their wander update.
+		if (Cave::Entity::Puppeteer::isUnderPossess(caveEntities[static_cast<size_t>(index)])) {
+			updatePuppeteerPossessed(index);
 			continue;
 		}
 		auto it = m_entityUpdateMap.find(type);
@@ -311,8 +351,20 @@ void Cave::Map::updateActiveEntity(const std::vector<int> indicies) {
 			updateEntityAnimation(index);
 			continue;
 		}
+		if (isMonsterImpactFrozen(index)) {
+			// Puffer stays locked on its deflated pose for the whole freeze.
+			if (type == Cave::Entity::Type::Puffer)
+				freezePufferIdle(index);
+			else
+				updateEntityAnimation(index);
+			continue;
+		}
 		if (isHiveBubbled(index)) {
 			updateEntityAnimation(index);
+			continue;
+		}
+		if (Cave::Entity::Puppeteer::isUnderPossess(caveEntities[static_cast<size_t>(index)])) {
+			updatePuppeteerPossessed(index);
 			continue;
 		}
 		auto it = m_entityUpdateMap.find(type);
@@ -323,6 +375,9 @@ void Cave::Map::updateActiveEntity(const std::vector<int> indicies) {
 	updateOverlayCosmics();
 	// After Jim / fallables / monsters have all stepped — full 11x11 coverage.
 	updateAgentWaveKills();
+	updateQuasarBeamKills();
+	updateSentinelPulses();
+	updateSentinelBubbles();
 	if (!m_quotaReached && m_game->caveQuotaReached()) {
 		// If Jim was ever in this cave, play the unlock sound when quota is reached
 		if (m_jimIndex != OUT_OF_BOUNDS_INDEX) m_game->soundManager.play(Sound::Effect::Unlock);
@@ -344,6 +399,7 @@ void Cave::Map::updateInactiveEntity(const std::vector<int> indicies) {
 		case Cave::Entity::Type::CaveGullExplosion: updateTransientEntity(index, Cave::Entity::Diamond()); break;
 		case Cave::Entity::Type::ChaosExplosion: updateTransientEntity(index, Cave::Entity::Ruby()); break;
 		case Cave::Entity::Type::PyrozoExplosion: updateTransientEntity(index, Cave::Entity::Pyrozo(Cave::Entity::Type::PyrozoExtinguished)); break;
+		case Cave::Entity::Type::ViroExplosion: updateTransientEntity(index, Cave::Entity::Viro()); break;
 		case Cave::Entity::Type::SingularityExplosion: updateSingularityExplosion(index); break;
 		case Cave::Entity::Type::ExitDoorOpening: updateTransientEntity(index, Cave::Entity::ExitDoorOpen()); break;
 		case Cave::Entity::Type::ExitDoorComplete: updateTransientEntity(index, Cave::Entity::ExitDoorFinished()); break;
@@ -351,6 +407,7 @@ void Cave::Map::updateInactiveEntity(const std::vector<int> indicies) {
 		case Cave::Entity::Type::BreakingFragileDiamond: updateTransientEntity(index, Cave::Entity::Space()); break;
 		case Cave::Entity::Type::GallopEggPop: updateTransientEntity(index, Cave::Entity::Gallop()); break;
 		case Cave::Entity::Type::MacowEggHatch: updateTransientEntity(index, Cave::Entity::Macow()); break;
+		case Cave::Entity::Type::NebulaRegen: updateTransientEntity(index, Cave::Entity::Nebula()); break;
 		case Cave::Entity::Type::MacowEggCook: updateMacowEggCook(index); break;
 		case Cave::Entity::Type::CaterpillarChrysalize: updateCaterpillarChrysalize(index); break;
 		case Cave::Entity::Type::ButterflyRelease: updateButterflyRelease(index); break;
@@ -360,6 +417,16 @@ void Cave::Map::updateInactiveEntity(const std::vector<int> indicies) {
 		case Cave::Entity::Type::Charger: updateCharger(index); break;
 		case Cave::Entity::Type::ChargerBody: updateChargerBody(index); break;
 		case Cave::Entity::Type::Mole: updateMole(index); break;
+		case Cave::Entity::Type::Sleeper: {
+			// Editor preview (Pause): hold sleeper_sleep frame 0 — do not loop the strip.
+			using S = Cave::Entity::Sleeper;
+			Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+			S::setMode(ent, S::MODE_SLEEPING);
+			S::setSleepFrame(ent, 0);
+			ent.setAnimation(S::sleepAnimation(0));
+			ent.setAnimationFrame(0);
+			break;
+		}
 		default: if (!hasTrait(Cave::Entity::Trait::Immutable, index)) updateEntityAnimation(index); break;
 		}
 	}
@@ -435,6 +502,9 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::DetonatorUsed] = [this](int i) { updateDetonatorUsed(i); };
 
 	m_entityUpdateMap[Cave::Entity::Type::Protozo] = [this](int i) { updateProtoza(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Yeti] = [this](int i) { updateYeti(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Sleeper] = [this](int i) { updateSleeper(i); };
+	m_entityUpdateMap[Cave::Entity::Type::SnowStorm] = [this](int i) { updateSnowStorm(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Pyrozo] = [this](int i) { updatePyrozo(i); };
 	m_entityUpdateMap[Cave::Entity::Type::PyrozoExtinguished] = [this](int i) { updatePyrozo(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Blob] = [this](int i) { updateBlob(i); };
@@ -449,6 +519,7 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::Macow] = [this](int i) { updateMacow(i); };
 	m_entityUpdateMap[Cave::Entity::Type::MacowEgg] = [this](int i) { updateMacowEgg(i); };
 	m_entityUpdateMap[Cave::Entity::Type::MacowEggHatch] = [this](int i) { updateTransientEntity(i, Cave::Entity::Macow()); };
+	m_entityUpdateMap[Cave::Entity::Type::NebulaRegen] = [this](int i) { updateTransientEntity(i, Cave::Entity::Nebula()); };
 	m_entityUpdateMap[Cave::Entity::Type::MacowEggCook] = [this](int i) { updateMacowEggCook(i); };
 	m_entityUpdateMap[Cave::Entity::Type::MacowEggCooked] = [this](int i) { updateMacowEgg(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Moss] = [this](int i) { updateMoss(i); };
@@ -460,6 +531,11 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::ButterflyRelease] = [this](int i) { updateButterflyRelease(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Butterfly] = [this](int i) { updateButterfly(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Jelly] = [this](int i) { updateJelly(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Soul] = [this](int i) { updateSoul(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Funnel] = [this](int i) { updateFunnel(i); };
+	m_entityUpdateMap[Cave::Entity::Type::FunnelCrazed] = [this](int i) { updateFunnelCrazed(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Mesmer] = [this](int i) { updateMesmer(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Zohal] = [this](int i) { updateZohal(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Parasite] = [this](int i) { updateParasite(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Fish] = [this](int i) { updateFish(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Coral] = [this](int i) { updateCoral(i); };
@@ -469,6 +545,14 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::Mimic] = [this](int i) { updateMimic(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Shade] = [this](int i) { updateShade(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Agent] = [this](int i) { updateAgent(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Puppeteer] = [this](int i) { updatePuppeteer(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Squipus] = [this](int i) { updateSquipus(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Patrol] = [this](int i) { updatePatrol(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Quasar] = [this](int i) { updateQuasar(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Sentinel] = [this](int i) { updateSentinel(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Viro] = [this](int i) { updateViro(i); };
+	m_entityUpdateMap[Cave::Entity::Type::ViroExplosion] = [this](int i) { updateTransientEntity(i, Cave::Entity::Viro()); };
+	m_entityUpdateMap[Cave::Entity::Type::Shelled] = [this](int i) { updateShelled(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Grouper] = [this](int i) { updateGrouper(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Hellgull] = [this](int i) { updateHellgull(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Worm] = [this](int i) { updateWorm(i); };
@@ -538,6 +622,8 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::Diamond] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::FragileDiamond] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::HollowDiamond] = [this](int i) { updateFallableEntity(i); };
+	// Floats in place — animate only, never fall.
+	m_entityUpdateMap[Cave::Entity::Type::Paragon] = [this](int i) { updateEntityAnimation(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Ruby] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Spinel] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Hourglass] = [this](int i) { updateFallableEntity(i); };
@@ -547,6 +633,7 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::Ore] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Boulder] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::MossyBoulder] = [this](int i) { updateMossyBoulder(i); };
+	m_entityUpdateMap[Cave::Entity::Type::SnowBoulder] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::HotBoulder] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::HotBoulderCracked] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::MagicBoulder] = [this](int i) { updateFallableEntity(i); };
@@ -673,6 +760,7 @@ void Cave::Map::update(Camera camera) {
 		if ((globalCounter % 4) == 0) {
 			updatePyramChaseHalfTick();
 			updateParasiteChaseHalfTick();
+			updateViroChaseHalfTick();
 		}
 	}
 
@@ -686,8 +774,17 @@ void Cave::Map::update(Camera camera) {
 		m_jimLapisFrames--;
 	}
 	updateJimMagmaOverheat();
+	updateJimSnowFreeze();
+	updateJimlinClimate();
+	updateImpactFreeze();
+	if (Utils::TickCounter::onTick()) {
+		updateNebulaRegenPending();
+		if (!editorIdle() && (m_state == Cave::State::Play || m_state == Cave::State::Pass))
+			updateElixirSoulSpawns();
+	}
 	updateJimBreath();
 	updateJimParasiteInfestation();
+	updateViroInfections();
 	if (m_state == Cave::State::Play) {
 		for (int i = 0; i < Net::MaxPlayers; ++i) {
 			if (m_playerInvincible[static_cast<size_t>(i)] > 0)
@@ -761,26 +858,230 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 
 	m_waterDraws.clear();
 	m_lavaDraws.clear();
+	m_nebulaDraws.clear();
+	m_elixirDraws.clear();
+	m_elixirSurfaceDraws.clear();
+	m_soulFormDraws.clear();
 	m_gateDraws.clear();
 	m_coralBudDraws.clear();
 	m_coralBudFreeDraws.clear();
 	m_coralDraws.clear();
 	m_trapMonsterDraws.clear();
 	m_trapCageDraws.clear();
+	m_trapOpenDraws.clear();
 	m_gravelBreakDraws.clear();
+	m_quasarBodyDraws.clear();
+	m_quasarBeamDraws.clear();
+	m_quasarBeamWaves.clear();
+	m_sentinelWaveFx.clear();
+	m_zohalBoulderWaveFx.clear();
+	m_sentinelBubbleDraws.clear();
+	m_viroInfestDraws.clear();
 	m_agentWaveCenters.clear();
+	m_puppeteerWaveCenters.clear();
 	// Every aggro Agent (past grace) contributes a centre; Game/Editor batch them into the shader.
+	// Centres track into/push slide offsets so the wave rides the sprite, not the tile.
 	{
 		using A = Cave::Entity::Agent;
+		using P = Cave::Entity::Puppeteer;
+		using S = Cave::Entity::Sentinel;
+		using B = Cave::Entity::Boulder;
+		auto slidingCenter = [](int cell, int mapW, const Cave::Entity::Base& ent) {
+			const int ax = cell % mapW;
+			const int ay = cell / mapW;
+			float cx = static_cast<float>(ax * 32 + 16);
+			float cy = static_cast<float>(ay * 32 + 16);
+			if (ent.isIntoTransition() || ent.isPushTransition()) {
+				const int disp = ent.getTransitionDisplacement();
+				switch (ent.getTransitionDirection()) {
+				case Cave::Entity::Direction::RIGHT:
+					cx += static_cast<float>(disp - 32);
+					break;
+				case Cave::Entity::Direction::LEFT:
+					cx += static_cast<float>(32 - disp);
+					break;
+				case Cave::Entity::Direction::DOWN:
+					cy += static_cast<float>(disp - 32);
+					break;
+				case Cave::Entity::Direction::UP:
+					cy += static_cast<float>(32 - disp);
+					break;
+				default:
+					break;
+				}
+			}
+			return sf::Vector2f{ cx, cy };
+		};
 		for (int i = 0; i < width * height; ++i) {
-			if (!A::isAggroWaving(caveEntities[static_cast<size_t>(i)]))
-				continue;
-			const int ax = i % width;
-			const int ay = i / width;
-			m_agentWaveCenters.push_back({
-				static_cast<float>(ax * 32 + 16),
-				static_cast<float>(ay * 32 + 16)
-			});
+			Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
+			if (A::isAggroWaving(ent) && !P::isUnderPossess(ent))
+				m_agentWaveCenters.push_back(slidingCenter(i, width, ent));
+			if (P::isPossessWaving(ent))
+				m_puppeteerWaveCenters.push_back(slidingCenter(i, width, ent));
+			if (S::isPulsing(ent)) {
+				SentinelWaveFx fx;
+				fx.origin = slidingCenter(i, width, ent);
+				// Sub-tick smooth age from pulse start frame (targetIndex).
+				const float totalFrames = static_cast<float>(
+					S::WAVE_TICKS * S::FRAMES_PER_TICK);
+				const int start = ent.targetIndex;
+				float age = 0.f;
+				if (start >= 0 && totalFrames > 0.f) {
+					age = static_cast<float>(
+						static_cast<int>(globalCounter) - start) / totalFrames;
+				}
+				else {
+					age = static_cast<float>(ent.extra) / static_cast<float>(S::WAVE_TICKS);
+				}
+				fx.age = std::clamp(age, 0.f, 1.f);
+				m_sentinelWaveFx.push_back(fx);
+			}
+			if (B::isZohalMarked(ent)) {
+				const float totalFrames = static_cast<float>(
+					B::WAVE_TICKS * B::FRAMES_PER_TICK);
+				auto waveAge = [&](int startFrame) {
+					if (startFrame < 0 || totalFrames <= 0.f) return 0.f;
+					return static_cast<float>(
+						static_cast<int>(globalCounter) - startFrame) / totalFrames;
+				};
+				auto settled = [&]() {
+					return !ent.falling && !ent.airborne && !ent.fallPending
+						&& ent.isFullyInTile();
+				};
+
+				if (B::isZohalReleaseWaving(ent)) {
+					const float age = waveAge(ent.targetIndex);
+					if (age >= 1.f) {
+						if (settled())
+							B::startZohalShrinkWave(
+								ent, static_cast<int>(globalCounter));
+						else
+							B::markZohalLaid(ent);
+					}
+					else {
+						ZohalBoulderWaveFx fx;
+						fx.origin = slidingCenter(i, width, ent);
+						fx.age = std::clamp(age, 0.f, 1.f);
+						fx.mode = 0;
+						m_zohalBoulderWaveFx.push_back(fx);
+					}
+				}
+
+				if (ent.spawnCredit == B::WAVE_LAID && settled()) {
+					B::startZohalShrinkWave(
+						ent, static_cast<int>(globalCounter));
+				}
+
+				if (B::isZohalShrinkWaving(ent)) {
+					const int start = ent.targetIndex;
+					const float age = waveAge(start);
+					const sf::Vector2f origin = slidingCenter(i, width, ent);
+					if (age >= 1.f) {
+						ent.spawnCredit = 0;
+						ent.targetIndex = -1;
+					}
+					else if (age >= B::SHRINK_REMOVE_AGE) {
+						// Mid-effect: orphan the remaining shrink wave, remove rock.
+						ZohalOrphanWave orphan;
+						orphan.origin = origin;
+						orphan.startFrame = start;
+						orphan.mode = 1;
+						m_zohalOrphanWaves.push_back(orphan);
+						setEntity(i, Cave::Entity::Space());
+					}
+					else {
+						ZohalBoulderWaveFx fx;
+						fx.origin = origin;
+						fx.age = std::clamp(age, 0.f, 1.f);
+						fx.mode = 1;
+						m_zohalBoulderWaveFx.push_back(fx);
+					}
+				}
+			}
+			if (S::hasBubble(ent)) {
+				int local = 0;
+				switch (ent.sentinelBubble) {
+				case S::BUBBLE_INTRO:
+					local = std::clamp(ent.sentinelBubbleTicks, 0, S::BUBBLE_COUNT - 1);
+					break;
+				case S::BUBBLE_HOLD:
+					local = S::BUBBLE_COUNT - 1;
+					break;
+				case S::BUBBLE_OUTRO:
+					local = std::clamp(
+						S::BUBBLE_COUNT - 1 - ent.sentinelBubbleTicks, 0, S::BUBBLE_COUNT - 1);
+					break;
+				default:
+					break;
+				}
+				const int bx = i % width;
+				const int by = i / width;
+				float px = static_cast<float>(bx * 32);
+				float py = static_cast<float>(by * 32);
+				if (ent.isIntoTransition() || ent.isPushTransition()) {
+					const int disp = ent.getTransitionDisplacement();
+					switch (ent.getTransitionDirection()) {
+					case Cave::Entity::Direction::RIGHT: px += static_cast<float>(disp - 32); break;
+					case Cave::Entity::Direction::LEFT:  px += static_cast<float>(32 - disp); break;
+					case Cave::Entity::Direction::DOWN:  py += static_cast<float>(disp - 32); break;
+					case Cave::Entity::Direction::UP:    py += static_cast<float>(32 - disp); break;
+					default: break;
+					}
+				}
+				m_sentinelBubbleDraws.push_back(WaterDraw{
+					px, py, S::bubbleTexture(local)
+				});
+			}
+			if (ent.viroInfectFrames > 0 && ent.viroInfestOverlay >= 0) {
+				using V = Cave::Entity::Viro;
+				// One sheet frame per game tick; strip plays once then vanishes.
+				const int elapsed = V::INFECT_FRAMES - ent.viroInfectFrames;
+				const int local = elapsed / V::FRAMES_PER_TICK;
+				if (local < V::INFEST_COUNT) {
+					const int bx = i % width;
+					const int by = i / width;
+					float px = static_cast<float>(bx * 32);
+					float py = static_cast<float>(by * 32);
+					if (ent.isIntoTransition() || ent.isPushTransition()) {
+						const int disp = ent.getTransitionDisplacement();
+						switch (ent.getTransitionDirection()) {
+						case Cave::Entity::Direction::RIGHT: px += static_cast<float>(disp - 32); break;
+						case Cave::Entity::Direction::LEFT:  px += static_cast<float>(32 - disp); break;
+						case Cave::Entity::Direction::DOWN:  py += static_cast<float>(disp - 32); break;
+						case Cave::Entity::Direction::UP:    py += static_cast<float>(32 - disp); break;
+						default: break;
+						}
+					}
+					m_viroInfestDraws.push_back(WaterDraw{
+						px, py, V::infestTexture(local)
+					});
+				}
+			}
+		}
+		// Finish shrink waves after the boulder was removed mid-effect.
+		{
+			using B = Cave::Entity::Boulder;
+			const float totalFrames = static_cast<float>(
+				B::WAVE_TICKS * B::FRAMES_PER_TICK);
+			std::vector<ZohalOrphanWave> keep;
+			keep.reserve(m_zohalOrphanWaves.size());
+			for (const ZohalOrphanWave& orphan : m_zohalOrphanWaves) {
+				float age = 0.f;
+				if (orphan.startFrame >= 0 && totalFrames > 0.f) {
+					age = static_cast<float>(
+						static_cast<int>(globalCounter) - orphan.startFrame)
+						/ totalFrames;
+				}
+				if (age >= 1.f)
+					continue;
+				ZohalBoulderWaveFx fx;
+				fx.origin = orphan.origin;
+				fx.age = std::clamp(age, 0.f, 1.f);
+				fx.mode = orphan.mode;
+				m_zohalBoulderWaveFx.push_back(fx);
+				keep.push_back(orphan);
+			}
+			m_zohalOrphanWaves.swap(keep);
 		}
 	}
 	ensureCosmicUnder();
@@ -979,6 +1280,11 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				const Cave::Entity::Base under =
 					makeTrapContainedVisual(cell.spawnCredit, cell.extra, cell.direction);
 				pushTrapCageStack(cell, under, false);
+				// Surface strip above the cage (drawn after trap overlays).
+				if (isElixirSurfaceUnder(index)) {
+					m_elixirSurfaceDraws.push_back(WaterDraw{
+						cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+				}
 			}
 			else if (trapCageAwayGhost) {
 				entities.push_back(Cave::Entity::Space());
@@ -996,6 +1302,10 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				}
 				const Cave::Entity::Base under = makeTrapContainedVisual(credit, look, face);
 				pushTrapCageStack(cell, under, true);
+				if (isElixirSurfaceUnder(index)) {
+					m_elixirSurfaceDraws.push_back(WaterDraw{
+						cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+				}
 			}
 			else if ((cell.isIntoTransition() || cell.isPushTransition())
 				&& isTrapCageFrame(prevTex)) {
@@ -1013,6 +1323,10 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				visual.applyTransitionAmination(floor);
 				visual.setTransitionDisplacement(disp);
 				entities.push_back(std::move(visual));
+				if (isElixirSurfaceUnder(index)) {
+					m_elixirSurfaceDraws.push_back(WaterDraw{
+						cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+				}
 			}
 			else if (pusherCoralPrev) {
 				// Keep Jim/occupant, but drop opaque coral/bud previous from the tile
@@ -1054,6 +1368,85 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 					visual.spawnCredit = cell.homeIndex;
 				entities.push_back(std::move(visual));
 			}
+			else if (Cave::Entity::Quasar::isAttacking(cell)) {
+				// Rotated body overlay — Space underlay so the unrotated tile is hidden.
+				const int tex = cell.getCurrentTextureIndex();
+				if (tex != Cave::Entity::NO_TEXTURE_INDEX) {
+					WaterDraw body{ cellX, cellY, tex };
+					body.rot = Cave::Entity::Quasar::facingDegrees(getEntityDirection(index));
+					m_quasarBodyDraws.push_back(body);
+				}
+				entities.push_back(Cave::Entity::Space());
+			}
+			else if (cell.getType() == Cave::Entity::Type::Elixir) {
+				// Surface / leave-slide: Space underlay like water so elixir frames never
+				// become slide wedges, and the leaving occupant ghost stays visible.
+				// Body: opaque tile-layer frame (no transitions on solid body).
+				if (cell.isAwayTransition() || isElixirSurface(index)) {
+					Cave::Entity::Base visual = Cave::Entity::Space();
+					if (cell.isAwayTransition()) {
+						auto prev = cell.copyAwayAnimation(cell.getTransitionDirection());
+						if (prev) {
+							Cave::Entity::Animation anim = *prev;
+							visual.applyAwayTransition(cell.getTransitionDirection(), anim);
+							visual.setTransitionDisplacement(cell.getTransitionDisplacement());
+						}
+						if ((cell.spawnCredit & Cave::Entity::Genom::LOOK_VALID) != 0)
+							visual.spawnCredit = cell.spawnCredit;
+						else if (cell.homeIndex != -1
+							&& (cell.homeIndex & Cave::Entity::Genom::LOOK_VALID) != 0)
+							visual.spawnCredit = cell.homeIndex;
+					}
+					entities.push_back(std::move(visual));
+					m_elixirSurfaceDraws.push_back(WaterDraw{
+						cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+				}
+				else {
+					Cave::Entity::Base visual = cell;
+					visual.setAnimation(Cave::Entity::Animation{
+						{ Cave::Entity::Elixir::BODY_FRAME }, 0 });
+					entities.push_back(std::move(visual));
+				}
+			}
+			else if (Cave::Entity::Soul::isForming(cell)
+				|| Cave::Entity::Soul::isOnBirthCell(cell, index)) {
+				// Birth cell (forming or stuck formed): solid body underlay + soul
+				// overlay + surface strip on top so the continuum never gaps.
+				Cave::Entity::Base body = Cave::Entity::Elixir();
+				body.setAnimation(Cave::Entity::Animation{
+					{ Cave::Entity::Elixir::BODY_FRAME }, 0 });
+				entities.push_back(std::move(body));
+				const int tex = cell.getCurrentTextureIndex();
+				if (tex != Cave::Entity::NO_TEXTURE_INDEX)
+					m_soulFormDraws.push_back(WaterDraw{ cellX, cellY, tex });
+				m_elixirSurfaceDraws.push_back(WaterDraw{
+					cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+			}
+			else if (isElixirSurfaceUnder(index)) {
+				// Occupant sitting in the strip: entity in the tile layer (normal slide),
+				// surface strip restamped above after tiles (never as a slide wedge).
+				// Funnel soul-absorb must keep the Soul previous so TileRenderer can stack
+				// soul under funnel under the surface strip (Space-floor strip would drop it).
+				const bool funnelSoulAbsorb = cell.getType() == Cave::Entity::Type::Funnel
+					&& cell.isIntoTransition()
+					&& Cave::Entity::Funnel::mode(cell) == Cave::Entity::Funnel::MODE_ABSORB
+					&& Cave::Entity::Soul::isSoulTexture(prevTex);
+				if (funnelSoulAbsorb) {
+					entities.push_back(cell);
+				}
+				else if (cell.isIntoTransition() || cell.isPushTransition()) {
+					Cave::Entity::Base visual = cell;
+					const int disp = cell.getTransitionDisplacement();
+					Cave::Entity::Animation floor = Cave::Entity::Space().getAnimation();
+					visual.applyTransitionAmination(floor);
+					visual.setTransitionDisplacement(disp);
+					entities.push_back(std::move(visual));
+				}
+				else
+					entities.push_back(cell);
+				m_elixirSurfaceDraws.push_back(WaterDraw{
+					cellX, cellY, Cave::Entity::Elixir::syncedSurfaceFrame() });
+			}
 			else
 				entities.push_back(cell);
 			if (wet) {
@@ -1069,6 +1462,147 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 					static_cast<float>(y * 32),
 					0
 				});
+			}
+			// Nebula / elixir wave masks: full tile, or dig into-wedge matching underlay.
+			{
+				using N = Cave::Entity::Nebula;
+				using R = Cave::Entity::NebulaRegen;
+				using E = Cave::Entity::Elixir;
+				auto pushMask = [](std::vector<WaterDraw>& out, float cx, float cy, const sf::IntRect& ep) {
+					if (ep.size.x <= 0 || ep.size.y <= 0) return;
+					WaterDraw d;
+					d.x = cx;
+					d.y = cy;
+					d.frame = 0;
+					d.ox = ep.position.x;
+					d.oy = ep.position.y;
+					d.ow = ep.size.x;
+					d.oh = ep.size.y;
+					out.push_back(d);
+				};
+				const auto isNebulaTex = [](int tex) {
+					return (tex >= N::FRAME_BASE && tex < N::FRAME_BASE + N::FRAME_COUNT)
+						|| (tex >= R::FRAME_BASE && tex < R::FRAME_BASE + R::FRAME_COUNT);
+				};
+				const auto isElixirTex = [](int tex) {
+					return E::isElixirTexture(tex);
+				};
+				if (cell.getType() == Cave::Entity::Type::Nebula
+					|| cell.getType() == Cave::Entity::Type::NebulaRegen) {
+					pushMask(m_nebulaDraws, cellX, cellY, { { 0, 0 }, { 32, 32 } });
+				}
+				else if (cell.isIntoTransition()
+					&& isNebulaTex(cell.getPreviousTextureIndex())) {
+					pushMask(m_nebulaDraws, cellX, cellY, cell.getPreviousPosition());
+				}
+				if (cell.getType() == Cave::Entity::Type::Elixir
+					|| isElixirSurfaceUnder(index)) {
+					pushMask(m_elixirDraws, cellX, cellY, { { 0, 0 }, { 32, 32 } });
+				}
+				else if (cell.isIntoTransition()
+					&& isElixirTex(cell.getPreviousTextureIndex())) {
+					pushMask(m_elixirDraws, cellX, cellY, cell.getPreviousPosition());
+				}
+				// Crazed Funnel: elixir color waves over the body (frame=1 → intense G mask).
+				// Never while waterlogged, morphing back, or while the slide overlaps water.
+				if (cell.getType() == Cave::Entity::Type::FunnelCrazed
+					&& Cave::Entity::FunnelCrazed::mode(cell)
+						!= Cave::Entity::FunnelCrazed::MODE_BECOME_NORMAL) {
+					bool crazedUnderwater = wet;
+					if (!crazedUnderwater && cell.isTransitioning()) {
+						const Cave::Entity::Direction td = cell.getTransitionDirection();
+						const int from = getIndex(index, Cave::Entity::oppositeDirection(td));
+						if (inBounds(from) && isWaterCell(from))
+							crazedUnderwater = true;
+						const int toward = getIndex(index, td);
+						if (inBounds(toward) && isWaterCell(toward))
+							crazedUnderwater = true;
+					}
+					if (!crazedUnderwater) {
+						auto pushCrazed = [&](float cx, float cy) {
+							WaterDraw d;
+							d.x = cx;
+							d.y = cy;
+							d.frame = 1; // drawElixirMask writes G for extreme sat
+							d.ox = 0;
+							d.oy = 0;
+							d.ow = 32;
+							d.oh = 32;
+							m_elixirDraws.push_back(d);
+						};
+						if (cell.isTransitioning()) {
+							const auto pos = slidePos(x, y, cell);
+							pushCrazed(pos.first, pos.second);
+						}
+						else {
+							pushCrazed(cellX, cellY);
+						}
+					}
+				}
+				// Paragon: hyper-neon elixir waves (frame=2 → R+B mask in elixir_wave.frag).
+				if (cell.getType() == Cave::Entity::Type::Paragon && !wet) {
+					auto pushParagon = [&](float cx, float cy) {
+						WaterDraw d;
+						d.x = cx;
+						d.y = cy;
+						d.frame = 2;
+						d.ox = 0;
+						d.oy = 0;
+						d.ow = 32;
+						d.oh = 32;
+						m_elixirDraws.push_back(d);
+					};
+					if (cell.isTransitioning()) {
+						const auto pos = slidePos(x, y, cell);
+						pushParagon(pos.first, pos.second);
+					}
+					else {
+						pushParagon(cellX, cellY);
+					}
+				}
+				// Soul (forming + idle): same color-wave mask, glued to the slide
+				// position. Skip while waterlogged, under TrapOpen / open gate, emerging
+				// from a Well, or compressor prey — hosts stay un-waved above the Soul.
+				if (cell.getType() == Cave::Entity::Type::Soul && !wet) {
+					const bool underTrapOpen = index < static_cast<int>(m_cosmicOver.size())
+						&& m_cosmicOver[static_cast<size_t>(index)].getType()
+							== Cave::Entity::Type::TrapOpen;
+					const bool underGate = index < static_cast<int>(m_coveredGate.size())
+						&& (m_coveredGate[static_cast<size_t>(index)].getType()
+								== Cave::Entity::Type::Gate
+							|| m_coveredGate[static_cast<size_t>(index)].getType()
+								== Cave::Entity::Type::PrivateGate);
+					bool wellEmerging = false;
+					if (cell.isIntoTransition()) {
+						const Cave::Entity::Direction td = cell.getTransitionDirection();
+						const int from = getIndex(index, Cave::Entity::oppositeDirection(td));
+						if (inBounds(from)
+							&& getEntityType(from) == Cave::Entity::Type::Well
+							&& caveEntities[static_cast<size_t>(from)].isAwayTransition()
+							&& caveEntities[static_cast<size_t>(from)].getTransitionDirection()
+								== td)
+							wellEmerging = true;
+					}
+					const int below = getIndex(index, Cave::Entity::Direction::DOWN);
+					bool compressorPrey = false;
+					if (inBounds(below)
+						&& getEntityType(below) == Cave::Entity::Type::Compressor) {
+						using CompHold = Cave::Entity::Compressor;
+						const int mode = CompHold::mode(caveEntities[static_cast<size_t>(below)]);
+						compressorPrey = (mode == CompHold::MODE_OPENING
+								|| mode == CompHold::MODE_SUCKING)
+							&& caveEntities[static_cast<size_t>(below)].targetIndex == index;
+					}
+					if (!underTrapOpen && !underGate && !wellEmerging && !compressorPrey) {
+						if (cell.isTransitioning()) {
+							const auto pos = slidePos(x, y, cell);
+							pushMask(m_elixirDraws, pos.first, pos.second, { { 0, 0 }, { 32, 32 } });
+						}
+						else {
+							pushMask(m_elixirDraws, cellX, cellY, { { 0, 0 }, { 32, 32 } });
+						}
+					}
+				}
 			}
 			if (cellIsCoral && coralBudUnder) {
 				const Cave::Entity::Base& bud = m_cosmicOver[static_cast<size_t>(index)];
@@ -1139,13 +1673,100 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 					}
 				}
 			}
-			if (cell.getType() == Cave::Entity::Type::Gravel && cell.extra > 0) {
-				m_gravelBreakDraws.push_back(WaterDraw{
-					cellX,
-					cellY,
-					Cave::Entity::Gravel::overlayFrame(cell.extra)
-				});
+			// Break crack while digging gravel, and keep it through the dig-into slide
+			// (Jim's into-transition previous underlay is still the gravel frame).
+			{
+				using G = Cave::Entity::Gravel;
+				auto pushGravelBreak = [&](int overlayFrame, const sf::IntRect& ep) {
+					if (overlayFrame < 0 || overlayFrame >= G::OVERLAY_FRAMES) return;
+					if (ep.size.x <= 0 || ep.size.y <= 0) return;
+					WaterDraw d;
+					d.x = cellX;
+					d.y = cellY;
+					d.frame = overlayFrame;
+					d.ox = ep.position.x;
+					d.oy = ep.position.y;
+					d.ow = ep.size.x;
+					d.oh = ep.size.y;
+					d.tox = ep.position.x;
+					d.toy = ep.position.y;
+					d.tow = ep.size.x;
+					d.toh = ep.size.y;
+					m_gravelBreakDraws.push_back(d);
+				};
+				if (cell.getType() == Cave::Entity::Type::Gravel && cell.extra > 0) {
+					pushGravelBreak(G::overlayFrame(cell.extra), { { 0, 0 }, { 32, 32 } });
+				}
+				else if (cell.isIntoTransition()) {
+					const int prev = cell.getPreviousTextureIndex();
+					if (prev >= G::FRAME_BASE && prev < G::FRAME_BASE + G::FRAME_COUNT)
+						pushGravelBreak(G::overlayFrame(G::DIG_TICKS), cell.getPreviousPosition());
+				}
 			}
+		}
+	}
+	// Beam overlays for EVERY active Quasar (not just ones in the camera tile loop).
+	// Off-screen Quasars still kill along their LOS — their on-screen segments must draw.
+	{
+		std::vector<int> beamCells;
+		beamCells.reserve(64);
+		for (int qi = 0; qi < width * height; ++qi) {
+			const Cave::Entity::Base& qent = caveEntities[static_cast<size_t>(qi)];
+			if (!Cave::Entity::Quasar::isBeamActive(qent)) continue;
+			const int beamTex = quasarBeamFrame(qent);
+			if (beamTex == Cave::Entity::NO_TEXTURE_INDEX) continue;
+			const Cave::Entity::Direction shoot = getEntityDirection(qi);
+			const int rot = Cave::Entity::Quasar::facingDegrees(shoot);
+			collectQuasarBeamCells(qi, shoot, beamCells);
+			if (beamCells.empty()) continue;
+
+			bool anyVisible = false;
+			for (int bc : beamCells) {
+				const int bx = bc % width;
+				const int by = bc / width;
+				if (bx < min_x || bx >= max_x || by < min_y || by >= max_y)
+					continue;
+				anyVisible = true;
+				WaterDraw beam{
+					static_cast<float>(bx * 32),
+					static_cast<float>(by * 32),
+					beamTex
+				};
+				beam.rot = rot;
+				m_quasarBeamDraws.push_back(beam);
+			}
+			if (!anyVisible) continue;
+
+			const int first = beamCells.front();
+			const int last = beamCells.back();
+			QuasarBeamWave wave;
+			wave.origin = {
+				static_cast<float>((first % width) * 32 + 16),
+				static_cast<float>((first / width) * 32 + 16)
+			};
+			const sf::Vector2f tip{
+				static_cast<float>((last % width) * 32 + 16),
+				static_cast<float>((last / width) * 32 + 16)
+			};
+			wave.dir = tip - wave.origin;
+			wave.length = std::sqrt(
+				wave.dir.x * wave.dir.x + wave.dir.y * wave.dir.y);
+			if (wave.length < 1.f) {
+				switch (shoot) {
+				case Cave::Entity::Direction::LEFT:  wave.dir = { -1.f, 0.f }; break;
+				case Cave::Entity::Direction::RIGHT: wave.dir = { 1.f, 0.f }; break;
+				case Cave::Entity::Direction::UP:    wave.dir = { 0.f, -1.f }; break;
+				case Cave::Entity::Direction::DOWN:  wave.dir = { 0.f, 1.f }; break;
+				default: break;
+				}
+				wave.length = 32.f;
+			}
+			else {
+				wave.dir.x /= wave.length;
+				wave.dir.y /= wave.length;
+				wave.length += 16.f;
+			}
+			m_quasarBeamWaves.push_back(wave);
 		}
 	}
 	// While any Jim / Jimlin is parasite-infested, full-slide them into empty so the
@@ -1253,14 +1874,25 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				// CoralBud under Coral is drawn in the tile layer + coral restamp.
 				const bool coralBudUnderCoral = over.getType() == Cave::Entity::Type::CoralBud
 					&& cell.getType() == Cave::Entity::Type::Coral;
-				if (haulerSpitCover || coralBudUnderCoral)
+				// TrapOpen restamps with cages (under surface elixir), not in cosmic.
+				if (over.getType() == Cave::Entity::Type::TrapOpen) {
+					const int tex = over.getCurrentTextureIndex();
+					if (tex != Cave::Entity::NO_TEXTURE_INDEX) {
+						m_trapOpenDraws.push_back(WaterDraw{
+							static_cast<float>(x * 32),
+							static_cast<float>(y * 32),
+							tex });
+					}
+					cosmics.push_back(Cave::Entity::Base());
+				}
+				else if (haulerSpitCover || coralBudUnderCoral)
 					cosmics.push_back(Cave::Entity::Base());
 				else if (Cave::Entity::Cosmic::isWanderer(over.getType())
 					|| over.isTransitioning()
-					|| over.getType() == Cave::Entity::Type::TrapOpen
 					|| over.getType() == Cave::Entity::Type::MimicTurn
 					|| over.getType() == Cave::Entity::Type::HiveHunterBubble
-					|| over.getType() == Cave::Entity::Type::Parasite)
+					|| over.getType() == Cave::Entity::Type::Parasite
+					|| over.getType() == Cave::Entity::Type::Viro)
 					cosmics.push_back(std::move(over));
 				else
 					cosmics.push_back(Cave::Entity::Base());
@@ -1279,6 +1911,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 	if (m_jimIndex == OUT_OF_BOUNDS_INDEX
 		|| m_state == Cave::State::Load || m_state == Cave::State::End) {
 		m_jimMagmaFireDrawFrame = -1;
+		m_jimFreezeDrawFrame = -1;
 		if (m_state == Cave::State::Load || m_state == Cave::State::End)
 			m_breathDraws.clear();
 	}
@@ -1308,6 +1941,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 			static_cast<float>(jimPx),
 			static_cast<float>(jimPy)
 		};
+		m_jimFreezeDrawPos = m_jimMagmaFireDrawPos;
 
 		int buffStack = 0;
 		auto placeBuffSeconds = [&](Renderer::TextRenderer& text, bool& showFlag,
@@ -1393,6 +2027,42 @@ void Cave::Map::drawLavaMask(sf::RenderTarget& target) const {
 	}
 }
 
+void Cave::Map::drawNebulaMask(sf::RenderTarget& target) const {
+	if (m_nebulaDraws.empty()) return;
+	sf::RectangleShape cell;
+	// R = nebula color-wave mask (continuous Y/M/C interference in nebula_wave.frag).
+	// Cropped rects match dig into-wedges so the wave shrinks with the tile.
+	cell.setFillColor(sf::Color(255, 0, 0));
+	for (const WaterDraw& n : m_nebulaDraws) {
+		const float w = static_cast<float>(std::max(0, n.ow));
+		const float h = static_cast<float>(std::max(0, n.oh));
+		if (w <= 0.f || h <= 0.f) continue;
+		cell.setSize({ w, h });
+		cell.setPosition({ n.x + static_cast<float>(n.ox), n.y + static_cast<float>(n.oy) });
+		target.draw(cell);
+	}
+}
+
+void Cave::Map::drawElixirMask(sf::RenderTarget& target) const {
+	if (m_elixirDraws.empty()) return;
+	sf::RectangleShape cell;
+	// R = soft elixir/soul; R+G = crazed Funnel; R+B = Paragon hyper-neon.
+	for (const WaterDraw& e : m_elixirDraws) {
+		const float w = static_cast<float>(std::max(0, e.ow));
+		const float h = static_cast<float>(std::max(0, e.oh));
+		if (w <= 0.f || h <= 0.f) continue;
+		if (e.frame >= 2)
+			cell.setFillColor(sf::Color(255, 0, 255));
+		else if (e.frame != 0)
+			cell.setFillColor(sf::Color(255, 255, 0));
+		else
+			cell.setFillColor(sf::Color(255, 0, 0));
+		cell.setSize({ w, h });
+		cell.setPosition({ e.x + static_cast<float>(e.ox), e.y + static_cast<float>(e.oy) });
+		target.draw(cell);
+	}
+}
+
 
 void Cave::Map::drawWaterOverlays(sf::RenderTarget& target, sf::RenderStates states) const {
 	if (m_waterDraws.empty()) return;
@@ -1423,11 +2093,34 @@ void Cave::Map::drawLoadingOverlays(sf::RenderTarget& target) const {
 
 void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 	m_tileRenderer.render(target, states);
-	// Coral / bud / trap cages above Space, under cosmic overlays (hunter bubble, TrapOpen) and water:
-	//   Space → [under-bud | free/moving bud] → coral → trap monster → trap cage → bubble/TrapOpen → water
+	// Forming Soul above solid body (surface strip comes after traps so empty/full
+	// traps sitting in the strip stay under the continuum).
+	if (!m_soulFormDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			for (const WaterDraw& s : m_soulFormDraws) {
+				if (s.frame < 0 || cols <= 0) continue;
+				const int tx = s.frame % cols;
+				const int ty = s.frame / cols;
+				sf::Sprite form(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				form.setPosition({ s.x, s.y });
+				target.draw(form, states);
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Coral / bud / trap cages + TrapOpen above Space, under freeze + surface elixir:
+	//   Space → [under-bud | free/moving bud] → coral → trap monster → trap cage
+	//     → TrapOpen → freeze / monster overdraws → elixir surface → cosmic → water
 	// Free buds draw under coral so eject slides don't paint over the coral.
 	if (!m_coralBudDraws.empty() || !m_coralDraws.empty() || !m_coralBudFreeDraws.empty()
-		|| !m_trapMonsterDraws.empty() || !m_trapCageDraws.empty()) {
+		|| !m_trapMonsterDraws.empty() || !m_trapCageDraws.empty()
+		|| !m_trapOpenDraws.empty()
+		|| !m_quasarBodyDraws.empty()) {
 		try {
 			const sf::Texture& tiles =
 				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
@@ -1440,7 +2133,14 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 					sf::IntRect(
 						sf::Vector2i(tx * 32 + d.tox, ty * 32 + d.toy),
 						sf::Vector2i(d.tow, d.toh)));
-				spr.setPosition({ d.x + static_cast<float>(d.ox), d.y + static_cast<float>(d.oy) });
+				// Always center+rotate so DOWN (0°) still applies a consistent transform.
+				spr.setOrigin({ static_cast<float>(d.tow) * 0.5f,
+					static_cast<float>(d.toh) * 0.5f });
+				spr.setPosition({
+					d.x + static_cast<float>(d.ox) + static_cast<float>(d.tow) * 0.5f,
+					d.y + static_cast<float>(d.oy) + static_cast<float>(d.toh) * 0.5f
+				});
+				spr.setRotation(sf::degrees(static_cast<float>(d.rot)));
 				spr.setColor(d.tint);
 				target.draw(spr, states);
 			};
@@ -1454,11 +2154,14 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 				drawOverlay(m);
 			for (const WaterDraw& t : m_trapCageDraws)
 				drawOverlay(t);
+			for (const WaterDraw& o : m_trapOpenDraws)
+				drawOverlay(o);
+			for (const WaterDraw& q : m_quasarBodyDraws)
+				drawOverlay(q);
 		}
 		catch (...) {
 		}
 	}
-	m_cosmicRenderer.render(target, states);
 	sf::RenderStates noShaderStates = states;
 	noShaderStates.shader = nullptr;
 	// Magma overheat: Jim-masked multiply red (only opaque player pixels), then fire on top.
@@ -1513,6 +2216,284 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 			// Overlay texture missing — skip without breaking the frame.
 		}
 	}
+	// Snow freeze: light blue layer over Jim (luminance curve spares black outline).
+	if ((m_jimFreezeCold >= Cave::Entity::Jim::FREEZE_COLD_STAGE1 || m_jimFreezeLockFrames > 0)
+		&& inBounds(m_jimIndex)
+		&& getEntityType(m_jimIndex) == Cave::Entity::Type::Jim) {
+		const int tex = caveEntities[m_jimIndex].getCurrentTextureIndex();
+		if (tex != Cave::Entity::NO_TEXTURE_INDEX
+			&& Cave::Entity::Jim::isJimTexture(tex)) {
+			try {
+				static sf::Shader freezeTint;
+				static bool freezeTintReady = false;
+				static bool freezeTintTried = false;
+				if (!freezeTintTried) {
+					freezeTintTried = true;
+					freezeTintReady = freezeTint.loadFromFile(
+						"./assets/shaders/jim_freeze_tint.frag",
+						sf::Shader::Type::Fragment);
+				}
+				if (freezeTintReady) {
+					const sf::Texture& tiles =
+						m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+					const int cols = static_cast<int>(tiles.getSize().x) / 32;
+					const int tx = (cols > 0) ? (tex % cols) : 0;
+					const int ty = (cols > 0) ? (tex / cols) : 0;
+					const bool stage2 = m_jimFreezeCold >= Cave::Entity::Jim::FREEZE_COLD_STAGE2
+						|| m_jimFreezeLockFrames > 0;
+					// Soft cyan light; alpha is overall strength (shader multiplies by lum curve).
+					const sf::Glsl::Vec4 wash = stage2
+						? sf::Glsl::Vec4(0.55f, 0.82f, 1.0f, 0.48f)
+						: sf::Glsl::Vec4(0.62f, 0.88f, 1.0f, 0.28f);
+					freezeTint.setUniform("texture", sf::Shader::CurrentTexture);
+					freezeTint.setUniform("wash", wash);
+					sf::Sprite blueWash(tiles,
+						sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+					blueWash.setPosition(m_jimFreezeDrawPos);
+					sf::RenderStates washStates = noShaderStates;
+					washStates.shader = &freezeTint;
+					washStates.blendMode = sf::BlendAlpha;
+					target.draw(blueWash, washStates);
+				}
+			}
+			catch (...) {
+			}
+		}
+	}
+	if (m_jimFreezeDrawFrame >= 0
+		&& m_jimFreezeDrawFrame < Cave::Entity::Jim::FREEZE_OVERLAY_FRAME_COUNT) {
+		try {
+			const sf::Texture& freezeTex =
+				m_game->imageManager.getTexture(Image::Texture::CaveFreezeOverlay);
+			const int fy = m_jimFreezeDrawFrame * 32;
+			sf::Sprite frost(freezeTex,
+				sf::IntRect(sf::Vector2i(0, fy), sf::Vector2i(32, 32)));
+			frost.setPosition(m_jimFreezeDrawPos);
+			target.draw(frost, noShaderStates);
+		}
+		catch (...) {
+		}
+	}
+	// Jimlin magma fire / snow freeze overlays (same strips as Jim).
+	if (!m_jimlinClimateDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			static sf::Shader freezeTint;
+			static bool freezeTintReady = false;
+			static bool freezeTintTried = false;
+			if (!freezeTintTried) {
+				freezeTintTried = true;
+				freezeTintReady = freezeTint.loadFromFile(
+					"./assets/shaders/jim_freeze_tint.frag",
+					sf::Shader::Type::Fragment);
+			}
+			const sf::BlendMode jimMultiply(
+				sf::BlendMode::Factor::DstColor,
+				sf::BlendMode::Factor::OneMinusSrcAlpha,
+				sf::BlendMode::Equation::Add,
+				sf::BlendMode::Factor::Zero,
+				sf::BlendMode::Factor::One,
+				sf::BlendMode::Equation::Add);
+
+			for (const JimlinClimate& c : m_jimlinClimateDraws) {
+				if (!inBounds(c.cell) || !Cave::Entity::isJimlin(getEntityType(c.cell)))
+					continue;
+				const int tex = caveEntities[static_cast<size_t>(c.cell)].getCurrentTextureIndex();
+				if (tex == Cave::Entity::NO_TEXTURE_INDEX || cols <= 0) continue;
+				const int tx = tex % cols;
+				const int ty = tex / cols;
+
+				if (c.magmaHeat >= Cave::Entity::Jim::MAGMA_HEAT_STAGE1) {
+					const sf::Color mulColor =
+						(c.magmaHeat >= Cave::Entity::Jim::MAGMA_HEAT_STAGE2)
+						? sf::Color(255, 40, 24)
+						: sf::Color(255, 150, 130);
+					sf::Sprite redWash(tiles,
+						sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+					redWash.setPosition(c.drawPos);
+					redWash.setColor(mulColor);
+					sf::RenderStates mulStates = noShaderStates;
+					mulStates.blendMode = jimMultiply;
+					target.draw(redWash, mulStates);
+				}
+				if (c.fireDrawFrame >= 0
+					&& c.fireDrawFrame < Cave::Entity::Jim::MAGMA_FIRE_FRAME_COUNT) {
+					const sf::Texture& fireTex =
+						m_game->imageManager.getTexture(Image::Texture::CaveFireOverlay);
+					sf::Sprite fire(fireTex,
+						sf::IntRect(sf::Vector2i(0, c.fireDrawFrame * 32), sf::Vector2i(32, 32)));
+					fire.setPosition(c.drawPos);
+					target.draw(fire, noShaderStates);
+				}
+				if ((c.freezeCold >= Cave::Entity::Jim::FREEZE_COLD_STAGE1 || c.freezeLock > 0)
+					&& freezeTintReady) {
+					const bool stage2 = c.freezeCold >= Cave::Entity::Jim::FREEZE_COLD_STAGE2
+						|| c.freezeLock > 0;
+					const sf::Glsl::Vec4 wash = stage2
+						? sf::Glsl::Vec4(0.55f, 0.82f, 1.0f, 0.48f)
+						: sf::Glsl::Vec4(0.62f, 0.88f, 1.0f, 0.28f);
+					freezeTint.setUniform("texture", sf::Shader::CurrentTexture);
+					freezeTint.setUniform("wash", wash);
+					sf::Sprite blueWash(tiles,
+						sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+					blueWash.setPosition(c.drawPos);
+					sf::RenderStates washStates = noShaderStates;
+					washStates.shader = &freezeTint;
+					washStates.blendMode = sf::BlendAlpha;
+					target.draw(blueWash, washStates);
+				}
+				if (c.freezeDrawFrame >= 0
+					&& c.freezeDrawFrame < Cave::Entity::Jim::FREEZE_OVERLAY_FRAME_COUNT) {
+					const sf::Texture& freezeTex =
+						m_game->imageManager.getTexture(Image::Texture::CaveFreezeOverlay);
+					sf::Sprite frost(freezeTex,
+						sf::IntRect(sf::Vector2i(0, c.freezeDrawFrame * 32),
+							sf::Vector2i(32, 32)));
+					frost.setPosition(c.drawPos);
+					target.draw(frost, noShaderStates);
+				}
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Impact frost (frames 0–1), then fallables/monsters redrawn on top of frost
+	// (still under elixir surface) so they slide without punching holes.
+	if (!m_impactFreezeZoneDraws.empty()) {
+		try {
+			const sf::Texture& freezeTex =
+				m_game->imageManager.getTexture(Image::Texture::CaveFreezeOverlay);
+			for (const WaterDraw& d : m_impactFreezeZoneDraws) {
+				const int frame = std::clamp(d.frame, 0, Cave::Entity::Jim::FREEZE_OVERLAY_FRAME_COUNT - 1);
+				sf::Sprite frost(freezeTex,
+					sf::IntRect(sf::Vector2i(0, frame * 32), sf::Vector2i(32, 32)));
+				frost.setPosition({ d.x, d.y });
+				target.draw(frost, noShaderStates);
+			}
+		}
+		catch (...) {
+		}
+	}
+	if (!m_impactFreezeFallableOverdraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			auto drawTex = [&](int tex, float x, float y, sf::Color tint) {
+				if (tex < 0 || cols <= 0) return;
+				const int tx = tex % cols;
+				const int ty = tex / cols;
+				sf::Sprite spr(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				spr.setPosition({ x, y });
+				spr.setColor(tint);
+				target.draw(spr, noShaderStates);
+			};
+			for (const MonsterFreezeDraw& d : m_impactFreezeFallableOverdraws) {
+				if (d.tex < 0) continue;
+				if ((d.genomLook & Cave::Entity::Genom::LOOK_VALID) != 0) {
+					int layers[Cave::Entity::Genom::LAYER_COUNT];
+					Cave::Entity::Genom::layerTextures(d.genomLook, d.genomFrame, layers);
+					for (int i = 0; i < Cave::Entity::Genom::LAYER_COUNT; ++i) {
+						if (layers[i] == Cave::Entity::NO_TEXTURE_INDEX) continue;
+						sf::Color tint = Cave::Entity::Genom::layerTint(d.genomLook, i);
+						tint.a = 255; // overdraw without tint.frag highlight flag
+						drawTex(layers[i], d.x, d.y, tint);
+					}
+				}
+				else {
+					drawTex(d.tex, d.x, d.y, sf::Color::White);
+				}
+			}
+		}
+		catch (...) {
+		}
+	}
+	if (!m_impactMonsterFreezeDraws.empty()) {
+		try {
+			static sf::Shader freezeTint;
+			static bool freezeTintReady = false;
+			static bool freezeTintTried = false;
+			if (!freezeTintTried) {
+				freezeTintTried = true;
+				freezeTintReady = freezeTint.loadFromFile(
+					"./assets/shaders/jim_freeze_tint.frag",
+					sf::Shader::Type::Fragment);
+			}
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			const sf::Texture* freezeTex = nullptr;
+			try {
+				freezeTex = &m_game->imageManager.getTexture(Image::Texture::CaveFreezeOverlay);
+			}
+			catch (...) {
+				freezeTex = nullptr;
+			}
+			const int frostPair = 2 + ((static_cast<int>(globalCounter)
+				/ Cave::Entity::Jim::FREEZE_OVERLAY_ANIM_DIV) % 2);
+			const sf::Glsl::Vec4 wash(0.55f, 0.82f, 1.0f, 0.48f);
+			auto drawWashTex = [&](int tex, float x, float y) {
+				if (!freezeTintReady || tex < 0) return;
+				const int tx = (cols > 0) ? (tex % cols) : 0;
+				const int ty = (cols > 0) ? (tex / cols) : 0;
+				freezeTint.setUniform("texture", sf::Shader::CurrentTexture);
+				freezeTint.setUniform("wash", wash);
+				sf::Sprite blueWash(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				blueWash.setPosition({ x, y });
+				sf::RenderStates washStates = noShaderStates;
+				washStates.shader = &freezeTint;
+				washStates.blendMode = sf::BlendAlpha;
+				target.draw(blueWash, washStates);
+			};
+			for (const MonsterFreezeDraw& d : m_impactMonsterFreezeDraws) {
+				if (d.tex < 0) continue;
+				// Genom: wash every look layer so the blue covers the full silhouette.
+				if ((d.genomLook & Cave::Entity::Genom::LOOK_VALID) != 0) {
+					int layers[Cave::Entity::Genom::LAYER_COUNT];
+					Cave::Entity::Genom::layerTextures(d.genomLook, d.genomFrame, layers);
+					for (int i = 0; i < Cave::Entity::Genom::LAYER_COUNT; ++i) {
+						if (layers[i] == Cave::Entity::NO_TEXTURE_INDEX) continue;
+						drawWashTex(layers[i], d.x, d.y);
+					}
+				}
+				else {
+					drawWashTex(d.tex, d.x, d.y);
+				}
+				if (freezeTex) {
+					sf::Sprite frost(*freezeTex,
+						sf::IntRect(sf::Vector2i(0, frostPair * 32), sf::Vector2i(32, 32)));
+					frost.setPosition({ d.x, d.y });
+					target.draw(frost, noShaderStates);
+				}
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Surface strip above freeze / monsters so the continuum covers occupants in the strip.
+	if (!m_elixirSurfaceDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			for (const WaterDraw& e : m_elixirSurfaceDraws) {
+				if (e.frame < 0 || cols <= 0) continue;
+				const int tx = e.frame % cols;
+				const int ty = e.frame / cols;
+				sf::Sprite surface(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				surface.setPosition({ e.x, e.y });
+				target.draw(surface, states);
+			}
+		}
+		catch (...) {
+		}
+	}
+	m_cosmicRenderer.render(target, states);
 	if (!m_gravelBreakDraws.empty()) {
 		try {
 			const sf::Texture& breakTex =
@@ -1520,9 +2501,13 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 			for (const WaterDraw& g : m_gravelBreakDraws) {
 				if (g.frame < 0 || g.frame >= Cave::Entity::Gravel::OVERLAY_FRAMES)
 					continue;
+				if (g.ow <= 0 || g.oh <= 0) continue;
+				const int fy = g.frame * 32;
 				sf::Sprite crack(breakTex,
-					sf::IntRect(sf::Vector2i(0, g.frame * 32), sf::Vector2i(32, 32)));
-				crack.setPosition({ g.x, g.y });
+					sf::IntRect(
+						sf::Vector2i(g.tox, fy + g.toy),
+						sf::Vector2i(g.tow, g.toh)));
+				crack.setPosition({ g.x + static_cast<float>(g.ox), g.y + static_cast<float>(g.oy) });
 				target.draw(crack, noShaderStates);
 			}
 		}
@@ -1672,6 +2657,68 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
 				gate.setPosition({ g.x, g.y });
 				target.draw(gate, states);
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Quasar beams sit above tiles, monsters, water, and gates.
+	if (!m_quasarBeamDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			for (const WaterDraw& d : m_quasarBeamDraws) {
+				if (d.frame < 0 || cols <= 0) continue;
+				const int tx = d.frame % cols;
+				const int ty = d.frame / cols;
+				sf::Sprite spr(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				spr.setOrigin({ 16.f, 16.f });
+				spr.setPosition({ d.x + 16.f, d.y + 16.f });
+				spr.setRotation(sf::degrees(static_cast<float>(d.rot)));
+				spr.setColor(d.tint);
+				target.draw(spr, noShaderStates);
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Sentinel protect bubbles above monsters / beams.
+	if (!m_sentinelBubbleDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			for (const WaterDraw& d : m_sentinelBubbleDraws) {
+				if (d.frame < 0 || cols <= 0) continue;
+				const int tx = d.frame % cols;
+				const int ty = d.frame / cols;
+				sf::Sprite spr(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				spr.setPosition({ d.x, d.y });
+				spr.setColor(d.tint);
+				target.draw(spr, noShaderStates);
+			}
+		}
+		catch (...) {
+		}
+	}
+	// Viro infest one-shot overlay above the riding sprite / host.
+	if (!m_viroInfestDraws.empty()) {
+		try {
+			const sf::Texture& tiles =
+				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+			const int cols = static_cast<int>(tiles.getSize().x) / 32;
+			for (const WaterDraw& d : m_viroInfestDraws) {
+				if (d.frame < 0 || cols <= 0) continue;
+				const int tx = d.frame % cols;
+				const int ty = d.frame / cols;
+				sf::Sprite spr(tiles,
+					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+				spr.setPosition({ d.x, d.y });
+				spr.setColor(d.tint);
+				target.draw(spr, noShaderStates);
 			}
 		}
 		catch (...) {

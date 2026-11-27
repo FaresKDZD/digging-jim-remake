@@ -484,6 +484,8 @@ bool Cave::Map::jimlinIsLethalFallable(const int& index) const {
 	if (!inBounds(index)) return false;
 	switch (getEntityType(index)) {
 	case Cave::Entity::Type::Boulder:
+	case Cave::Entity::Type::MossyBoulder:
+	case Cave::Entity::Type::SnowBoulder:
 	case Cave::Entity::Type::Bomb:
 	case Cave::Entity::Type::TimeBomb:
 	case Cave::Entity::Type::Ore:
@@ -609,7 +611,9 @@ bool Cave::Map::tryJimlinDodgeStep(const int& index, const Cave::Entity::Directi
 
 	setJimlinAnimation(index, true, false);
 	const int from = index;
+	const Cave::Entity::Type dugType = getEntityType(inFront);
 	if (!moveEntity(index, direction, digSlideInc(inFront))) return false;
+	noteJimlinDirtDig(inFront, dugType);
 	setEntityMoving(inFront, true);
 	jimlinCloseGateBehind(from);
 	if (jimlinMode(inFront) != Cave::Entity::Jimlin::MODE_FLEE) {
@@ -1357,7 +1361,9 @@ bool Cave::Map::tryJimlinStep(const int& index, const Cave::Entity::Direction& d
 
 	setJimlinAnimation(index, true, false);
 	const int from = index;
+	const Cave::Entity::Type dugType = getEntityType(inFront);
 	if (moveEntity(index, stepDir, digSlideInc(inFront))) {
+		noteJimlinDirtDig(inFront, dugType);
 		setEntityMoving(inFront, true);
 		jimlinCloseGateBehind(from);
 		return true;
@@ -1404,7 +1410,8 @@ bool Cave::Map::tryJimlinExitShip(const int& index, const Cave::Entity::Directio
 	if (dest == OUT_OF_BOUNDS_INDEX) return false;
 	if (getEntityTransitioning(index) || getEntityTransitioning(dest)) return false;
 	const bool empty = hasTrait(Cave::Entity::Trait::Empty, dest);
-	const bool dirt = Cave::Entity::isDirtLike(getEntityType(dest));
+	const Cave::Entity::Type dugType = getEntityType(dest);
+	const bool dirt = Cave::Entity::isDirtLike(dugType);
 	if (!empty && !dirt) return false;
 	if (jimlinCellTouchesLava(dest)) return false;
 
@@ -1429,6 +1436,8 @@ bool Cave::Map::tryJimlinExitShip(const int& index, const Cave::Entity::Directio
 	caveEntities[dest].stuckTicks = breathId;
 	caveEntities[dest].facing = facing;
 	caveEntities[dest].direction = dir;
+	if (dirt)
+		noteJimlinDirtDig(dest, dugType);
 	if (duty >= Cave::Entity::Jimlin::DUTY_TICKS && jimlinReadyToGoHome(dest))
 		setJimlinMode(dest, Cave::Entity::Jimlin::MODE_HOME);
 	else
@@ -1574,6 +1583,12 @@ void Cave::Map::updateJimlin(const int& index) {
 		updateEntityAnimation(index);
 	if (!jimlinInShip(index) && isAdjacentTo(index, Cave::Entity::Type::Lava)) {
 		createExplosion(index);
+		return;
+	}
+	// Max snow / impact freeze: immobilized with full overlay until the lock expires.
+	if (!jimlinInShip(index) && isJimlinFreezeLocked(index)) {
+		setJimlinAnimation(index, false, false);
+		setEntityMoving(index, false);
 		return;
 	}
 	if (getEntityTransitioning(index)) return;

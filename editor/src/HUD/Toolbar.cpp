@@ -292,7 +292,7 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
     tool("Portal",                   "",  1, 18, Cave::Entity::Type::Portal);
     tool("Obsidian Wall",            "",  2, 18, Cave::Entity::Type::ObsidianWall);
     tool("Lava",                     "",  0, 19, Cave::Entity::Type::Lava);
-    tool("Mole",                     "",  1, 19, Cave::Entity::Type::Mole);
+    tool("Mole",                     "",  2, 26, Cave::Entity::Type::Mole);
     tool("Spinner",                  "",  2, 19, Cave::Entity::Type::Spinner);
     tool("Blob",                     "",  0, 20, Cave::Entity::Type::Blob);
     tool("Sludg",                    "",  1, 20, Cave::Entity::Type::Sludg);
@@ -314,7 +314,7 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
     tool("Charia",                   "",  2, 25, Cave::Entity::Type::Charia);
     tool("Worm",                     "",  0, 26, Cave::Entity::Type::Worm);
     tool("Plankton",                 "",  1, 26, Cave::Entity::Type::Plankton);
-    tool("Predator",                 "",  2, 26, Cave::Entity::Type::Predator);
+    tool("Predator",                 "",  2, 33, Cave::Entity::Type::Predator);
     tool("Macow Egg",                "",  0, 27, Cave::Entity::Type::MacowEgg);
     tool("Macow",                    "",  1, 27, Cave::Entity::Type::Macow);
     tool("Jelly",                    "",  2, 27, Cave::Entity::Type::Jelly);
@@ -333,6 +333,26 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
     tool("Agent",                    "",  HUD::Editor::Panel::AgentSlotX, HUD::Editor::Panel::AgentSlotY, Cave::Entity::Type::Agent);
     tool("God",                      "",  HUD::Editor::Panel::GodSlotX, HUD::Editor::Panel::GodSlotY, Cave::Entity::Type::God);
     tool("Jimlin",                   "",  HUD::Editor::Panel::JimlinSlotX, HUD::Editor::Panel::JimlinSlotY, Cave::Entity::Type::Jimlin1);
+    tool("Puppeteer",                "",  HUD::Editor::Panel::PuppeteerSlotX, HUD::Editor::Panel::PuppeteerSlotY, Cave::Entity::Type::Puppeteer);
+    tool("Squipus",                  "",  HUD::Editor::Panel::SquipusSlotX, HUD::Editor::Panel::SquipusSlotY, Cave::Entity::Type::Squipus);
+    tool("Buildit",                  "",  HUD::Editor::Panel::BuilditSlotX, HUD::Editor::Panel::BuilditSlotY, Cave::Entity::Type::Buildit);
+    tool("Patrol",                   "",  HUD::Editor::Panel::PatrolSlotX, HUD::Editor::Panel::PatrolSlotY, Cave::Entity::Type::Patrol);
+    tool("Quasar",                   "",  HUD::Editor::Panel::QuasarSlotX, HUD::Editor::Panel::QuasarSlotY, Cave::Entity::Type::Quasar);
+    tool("Sentinel",                 "",  HUD::Editor::Panel::SentinelSlotX, HUD::Editor::Panel::SentinelSlotY, Cave::Entity::Type::Sentinel);
+    tool("Viro",                     "",  HUD::Editor::Panel::ViroSlotX, HUD::Editor::Panel::ViroSlotY, Cave::Entity::Type::Viro);
+    tool("Shelled",                  "",  HUD::Editor::Panel::ShelledSlotX, HUD::Editor::Panel::ShelledSlotY, Cave::Entity::Type::Shelled);
+    tool("Snow",                     "",  HUD::Editor::Panel::SnowSlotX, HUD::Editor::Panel::SnowSlotY, Cave::Entity::Type::Snow);
+    tool("Snow Boulder",             "",  HUD::Editor::Panel::SnowBoulderSlotX, HUD::Editor::Panel::SnowBoulderSlotY, Cave::Entity::Type::SnowBoulder);
+    tool("Yeti",                     "",  HUD::Editor::Panel::YetiSlotX, HUD::Editor::Panel::YetiSlotY, Cave::Entity::Type::Yeti);
+    tool("Sleeper",                  "",  HUD::Editor::Panel::SleeperSlotX, HUD::Editor::Panel::SleeperSlotY, Cave::Entity::Type::Sleeper);
+    tool("Snow Storm",               "",  HUD::Editor::Panel::SnowStormSlotX, HUD::Editor::Panel::SnowStormSlotY, Cave::Entity::Type::SnowStorm);
+    tool("Nebula",                   "",  HUD::Editor::Panel::NebulaSlotX, HUD::Editor::Panel::NebulaSlotY, Cave::Entity::Type::Nebula);
+    tool("Elixir",                   "",  HUD::Editor::Panel::ElixirSlotX, HUD::Editor::Panel::ElixirSlotY, Cave::Entity::Type::Elixir);
+    tool("Soul",                     "",  HUD::Editor::Panel::SoulSlotX, HUD::Editor::Panel::SoulSlotY, Cave::Entity::Type::Soul);
+    tool("Funnel",                   "",  HUD::Editor::Panel::FunnelSlotX, HUD::Editor::Panel::FunnelSlotY, Cave::Entity::Type::Funnel);
+    tool("Mesmer",                   "",  HUD::Editor::Panel::MesmerSlotX, HUD::Editor::Panel::MesmerSlotY, Cave::Entity::Type::Mesmer);
+    tool("Paragon",                  "",  HUD::Editor::Panel::ParagonSlotX, HUD::Editor::Panel::ParagonSlotY, Cave::Entity::Type::Paragon);
+    tool("Zohal",                    "",  HUD::Editor::Panel::ZohalSlotX, HUD::Editor::Panel::ZohalSlotY, Cave::Entity::Type::Zohal);
 }
 
 void HUD::Editor::Toolbar::drawToolsMenu(HUD::Editor::Panel* editorPanel)

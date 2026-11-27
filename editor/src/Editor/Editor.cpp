@@ -538,6 +538,29 @@ static char entityTypeToTile(Cave::Entity::Type type)
     case Cave::Entity::Type::Agent:               return 150;
     case Cave::Entity::Type::Rose:                return 151;
     case Cave::Entity::Type::RoseFly:             return 152;
+    case Cave::Entity::Type::Puppeteer:           return 156;
+    case Cave::Entity::Type::Squipus:             return 157;
+    case Cave::Entity::Type::Buildit:             return 158;
+    case Cave::Entity::Type::Patrol:              return 159;
+    case Cave::Entity::Type::Quasar:              return 160;
+    case Cave::Entity::Type::Sentinel:            return 161;
+    case Cave::Entity::Type::Viro:                return 162;
+    case Cave::Entity::Type::ViroExplosion:       return 162;
+    case Cave::Entity::Type::Shelled:             return 163;
+    case Cave::Entity::Type::Snow:                return 165;
+    case Cave::Entity::Type::SnowBoulder:         return 166;
+    case Cave::Entity::Type::Yeti:                return 167;
+    case Cave::Entity::Type::Sleeper:             return 168;
+    case Cave::Entity::Type::SnowStorm:           return 169;
+    case Cave::Entity::Type::Nebula:              return 170;
+    case Cave::Entity::Type::NebulaRegen:         return 171;
+    case Cave::Entity::Type::Elixir:              return 172;
+    case Cave::Entity::Type::Soul:                return 173;
+    case Cave::Entity::Type::Funnel:              return 174;
+    case Cave::Entity::Type::FunnelCrazed:        return 175;
+    case Cave::Entity::Type::Mesmer:              return 176;
+    case Cave::Entity::Type::Paragon:             return 177;
+    case Cave::Entity::Type::Zohal:               return 178;
     default:                                      return 0;
     }
 }
@@ -557,6 +580,9 @@ static char entityToTile(const Cave::Entity::Base& entity)
         default:                             return 151;
         }
     }
+    // Bare Shelled persists as tile 164 so sim-keep / save does not re-shield it.
+    if (Cave::Entity::Shelled::isBare(entity))
+        return 164;
     return entityTypeToTile(entity.getType());
 }
 
@@ -1120,6 +1146,9 @@ void Editor::stopSimulate(Cave::Map& map, Cave::File& loadedFile, int& currentCa
     for (size_t i = 0; i < map.caveEntities.size() && i < m_simulateSnap.previewAnims.size(); ++i)
         restorePreviewAnim(map.caveEntities[i], m_simulateSnap.previewAnims[i]);
     m_simulateSnap = {};
+    // Snap restore can reapply mid-sim attack frames via keepLive ? force idle.
+    map.clearQuasarAttackState();
+    map.clearViroSimState();
 }
 
 void Editor::reorderCaves(Cave::File& loadedFile, int& currentCaveIndex, int from, int to)
@@ -1628,11 +1657,15 @@ bool Editor::run()
     sf::Vector2f caveBounds = sf::Vector2f(CAVE_W * 32.f, CAVE_H * 32.f);
     Camera caveCamera(viewSize, sf::Vector2f(viewSize.x / 2.f, viewSize.y / 2.f), caveBounds);
 
-    // Cave preview post-FX (water color + distortion), same path as the game.
+    // Cave preview post-FX (water / nebula waves), same path as the game.
     sf::RenderTexture caveSceneRt(sf::Vector2u(static_cast<unsigned>(MAP_W), static_cast<unsigned>(MAP_H)));
     caveSceneRt.setSmooth(false);
     sf::RenderTexture waterMaskRt(sf::Vector2u(static_cast<unsigned>(MAP_W), static_cast<unsigned>(MAP_H)));
     waterMaskRt.setSmooth(false);
+    sf::RenderTexture nebulaMaskRt(sf::Vector2u(static_cast<unsigned>(MAP_W), static_cast<unsigned>(MAP_H)));
+    nebulaMaskRt.setSmooth(false);
+    sf::RenderTexture elixirMaskRt(sf::Vector2u(static_cast<unsigned>(MAP_W), static_cast<unsigned>(MAP_H)));
+    elixirMaskRt.setSmooth(false);
     sf::RenderTexture waterFxRt(sf::Vector2u(static_cast<unsigned>(MAP_W), static_cast<unsigned>(MAP_H)));
     waterFxRt.setSmooth(false);
 
@@ -1647,6 +1680,28 @@ bool Editor::run()
         waterWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
         waterWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
         waterWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+    }
+
+    sf::Shader nebulaWaveShader;
+    bool nebulaWaveOk = nebulaWaveShader.loadFromFile(
+        "./assets/shaders/nebula_wave.frag", sf::Shader::Type::Fragment);
+    if (nebulaWaveOk) {
+        nebulaWaveShader.setUniform("time", 0.f);
+        nebulaWaveShader.setUniform("tint", sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f });
+        nebulaWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        nebulaWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        nebulaWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+    }
+
+    sf::Shader elixirWaveShader;
+    bool elixirWaveOk = elixirWaveShader.loadFromFile(
+        "./assets/shaders/elixir_wave.frag", sf::Shader::Type::Fragment);
+    if (elixirWaveOk) {
+        elixirWaveShader.setUniform("time", 0.f);
+        elixirWaveShader.setUniform("tint", sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f });
+        elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        elixirWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
     }
 
     sf::Shader agentWaveShader;
@@ -1680,6 +1735,116 @@ bool Editor::run()
         }
     };
 
+    sf::Shader sentinelWaveShader;
+    bool sentinelWaveOk = sentinelWaveShader.loadFromFile(
+        "./assets/shaders/sentinel_wave.frag", sf::Shader::Type::Fragment);
+    if (sentinelWaveOk) {
+        sentinelWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        sentinelWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        sentinelWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        sentinelWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Sentinel::WAVE_CENTER_CAP; ++i) {
+            sentinelWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            sentinelWaveShader.setUniform(
+                ("age" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindSentinelWaves = [&](sf::Shader& shader, int offset) {
+        const auto& waves = map.sentinelWaveFx();
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Sentinel::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Sentinel::WAVE_CENTER_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), w.age);
+            }
+            else {
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
+    sf::Shader puppeteerWaveShader;
+    bool puppeteerWaveOk = puppeteerWaveShader.loadFromFile(
+        "./assets/shaders/puppeteer_wave.frag", sf::Shader::Type::Fragment);
+    if (puppeteerWaveOk) {
+        puppeteerWaveShader.setUniform("time", 0.f);
+        puppeteerWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        puppeteerWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        puppeteerWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        puppeteerWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Puppeteer::WAVE_CENTER_CAP; ++i) {
+            puppeteerWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(),
+                sf::Glsl::Vec2{ 0.f, 0.f });
+        }
+    }
+
+    auto bindPuppeteerWaveCenters = [&](sf::Shader& shader, int offset) {
+        const auto& centers = map.puppeteerWaveCenters();
+        const int total = static_cast<int>(centers.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Puppeteer::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Puppeteer::WAVE_CENTER_CAP; ++i) {
+            const sf::Vector2f c = (i < n)
+                ? centers[static_cast<size_t>(offset + i)]
+                : sf::Vector2f{ 0.f, 0.f };
+            shader.setUniform(
+                ("center" + std::to_string(i)).c_str(),
+                sf::Glsl::Vec2{ c.x, c.y });
+        }
+    };
+
+    sf::Shader quasarBeamWaveShader;
+    bool quasarBeamWaveOk = quasarBeamWaveShader.loadFromFile(
+        "./assets/shaders/quasar_beam_wave.frag", sf::Shader::Type::Fragment);
+    if (quasarBeamWaveOk) {
+        quasarBeamWaveShader.setUniform("time", 0.f);
+        quasarBeamWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        quasarBeamWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        quasarBeamWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        quasarBeamWaveShader.setUniform("beamCount", 0);
+        for (int i = 0; i < Cave::Entity::Quasar::WAVE_BEAM_CAP; ++i) {
+            quasarBeamWaveShader.setUniform(
+                ("origin" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            quasarBeamWaveShader.setUniform(
+                ("dir" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            quasarBeamWaveShader.setUniform(
+                ("len" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindQuasarBeamWaves = [&](sf::Shader& shader, int offset) {
+        const auto& waves = map.quasarBeamWaves();
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Quasar::WAVE_BEAM_CAP);
+        shader.setUniform("beamCount", n);
+        for (int i = 0; i < Cave::Entity::Quasar::WAVE_BEAM_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("origin" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("dir" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.dir.x, w.dir.y });
+                shader.setUniform(("len" + std::to_string(i)).c_str(), w.length);
+            }
+            else {
+                shader.setUniform(("origin" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("dir" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("len" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
     auto blitCavePreview = [&](sf::RenderTarget& target) {
         const sf::View worldView = caveCamera.view();
         caveSceneRt.setView(worldView);
@@ -1694,6 +1859,71 @@ bool Editor::run()
         const sf::Texture* caveTex = &caveSceneRt.getTexture();
         const sf::View screenView(sf::FloatRect(
             { 0.f, 0.f }, { MAP_W, MAP_H }));
+
+        if (nebulaWaveOk && map.hasNebulaWaveFx()) {
+            nebulaMaskRt.setView(worldView);
+            nebulaMaskRt.clear(sf::Color::Black);
+            map.drawNebulaMask(nebulaMaskRt);
+            nebulaMaskRt.display();
+
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            nebulaWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            nebulaWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+            {
+                const bool fixed = game.getGameOptions().fixedColours;
+                nebulaWaveShader.setUniform("tint", fixed
+                    ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                    : sf::Glsl::Vec3{
+                        static_cast<float>(std::clamp(game.getHue(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(game.getSat(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(game.getLum(), 0, 200)) / 200.f,
+                    });
+            }
+            nebulaWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+            nebulaWaveShader.setUniform("nebulaMask", nebulaMaskRt.getTexture());
+
+            sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+            destRt.setView(screenView);
+            destRt.clear(sf::Color::Black);
+            destRt.draw(sf::Sprite(*caveTex), &nebulaWaveShader);
+            destRt.display();
+            caveTex = &destRt.getTexture();
+            fromScene = !fromScene;
+        }
+
+        // Elixir before water so waterlogged Souls keep water tint/effects on top.
+        if (elixirWaveOk && map.hasElixirWaveFx()) {
+            elixirMaskRt.setView(worldView);
+            elixirMaskRt.clear(sf::Color::Black);
+            map.drawElixirMask(elixirMaskRt);
+            elixirMaskRt.display();
+
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+            {
+                const bool fixed = game.getGameOptions().fixedColours;
+                elixirWaveShader.setUniform("tint", fixed
+                    ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                    : sf::Glsl::Vec3{
+                        static_cast<float>(std::clamp(game.getHue(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(game.getSat(), 0, 200)) / 200.f,
+                        static_cast<float>(std::clamp(game.getLum(), 0, 200)) / 200.f,
+                    });
+            }
+            elixirWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+            elixirWaveShader.setUniform("elixirMask", elixirMaskRt.getTexture());
+
+            sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+            destRt.setView(screenView);
+            destRt.clear(sf::Color::Black);
+            destRt.draw(sf::Sprite(*caveTex), &elixirWaveShader);
+            destRt.display();
+            caveTex = &destRt.getTexture();
+            fromScene = !fromScene;
+        }
 
         if (waterWaveOk && map.hasLiquidWaveFx()) {
             waterMaskRt.setView(worldView);
@@ -1719,12 +1949,13 @@ bool Editor::run()
             waterWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
             waterWaveShader.setUniform("waterMask", waterMaskRt.getTexture());
 
-            waterFxRt.setView(screenView);
-            waterFxRt.clear(sf::Color::Black);
-            waterFxRt.draw(sf::Sprite(*caveTex), &waterWaveShader);
-            waterFxRt.display();
-            caveTex = &waterFxRt.getTexture();
-            fromScene = false;
+            sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+            destRt.setView(screenView);
+            destRt.clear(sf::Color::Black);
+            destRt.draw(sf::Sprite(*caveTex), &waterWaveShader);
+            destRt.display();
+            caveTex = &destRt.getTexture();
+            fromScene = !fromScene;
         }
 
         if (agentWaveOk && map.hasAgentWaveFx()) {
@@ -1743,6 +1974,68 @@ bool Editor::run()
                 destRt.setView(screenView);
                 destRt.clear(sf::Color::Black);
                 destRt.draw(sf::Sprite(*caveTex), &agentWaveShader);
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
+        if (sentinelWaveOk && map.hasSentinelWaveFx()) {
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            sentinelWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            sentinelWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+
+            const int waveTotal = static_cast<int>(map.sentinelWaveFx().size());
+            for (int offset = 0; offset < waveTotal;
+                offset += Cave::Entity::Sentinel::WAVE_CENTER_CAP) {
+                bindSentinelWaves(sentinelWaveShader, offset);
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                destRt.draw(sf::Sprite(*caveTex), &sentinelWaveShader);
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
+        if (puppeteerWaveOk && map.hasPuppeteerWaveFx()) {
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            puppeteerWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            puppeteerWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+            puppeteerWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+
+            const int centerTotal = static_cast<int>(map.puppeteerWaveCenters().size());
+            for (int offset = 0; offset < centerTotal;
+                offset += Cave::Entity::Puppeteer::WAVE_CENTER_CAP) {
+                bindPuppeteerWaveCenters(puppeteerWaveShader, offset);
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                destRt.draw(sf::Sprite(*caveTex), &puppeteerWaveShader);
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
+        if (quasarBeamWaveOk && map.hasQuasarBeamWaveFx()) {
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            quasarBeamWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            quasarBeamWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+            quasarBeamWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+
+            const int beamTotal = static_cast<int>(map.quasarBeamWaves().size());
+            for (int offset = 0; offset < beamTotal;
+                offset += Cave::Entity::Quasar::WAVE_BEAM_CAP) {
+                bindQuasarBeamWaves(quasarBeamWaveShader, offset);
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                destRt.draw(sf::Sprite(*caveTex), &quasarBeamWaveShader);
                 destRt.display();
                 caveTex = &destRt.getTexture();
                 fromScene = !fromScene;
@@ -3862,7 +4155,7 @@ bool Editor::run()
         {
             m_doUndo = false;
             if (m_simulating)
-                stopSimulate(map, loadedFile, currentCaveIndex, false);
+                stopSimulate(map, loadedFile, currentCaveIndex, true);
             else if (!m_undoStack.empty())
             {
                 syncCurrentCave(map, loadedFile, currentCaveIndex);
@@ -3881,7 +4174,7 @@ bool Editor::run()
         {
             m_doRedo = false;
             if (m_simulating)
-                stopSimulate(map, loadedFile, currentCaveIndex, false);
+                stopSimulate(map, loadedFile, currentCaveIndex, true);
             else if (!m_redoStack.empty())
             {
                 syncCurrentCave(map, loadedFile, currentCaveIndex);

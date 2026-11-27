@@ -1,4 +1,5 @@
 #include "Cave/Map/Map.h"
+#include "Utils/Counter.h"
 #include <algorithm>
 
 bool Cave::Map::isOpenForFall(const int& index) const {
@@ -6,6 +7,29 @@ bool Cave::Map::isOpenForFall(const int& index) const {
 	return hasTrait(Cave::Entity::Trait::Empty, index)
 		|| getEntityType(index) == Cave::Entity::Type::Fire
 		|| isPassableGate(index);
+}
+
+bool Cave::Map::isHalfSpeedCrushTarget(Cave::Entity::Type type) const {
+	switch (type) {
+	case Cave::Entity::Type::Pyram:
+	case Cave::Entity::Type::Caterpillar:
+	case Cave::Entity::Type::Fusion5:
+	case Cave::Entity::Type::Patrol:
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool Cave::Map::isHalfSpeedCrushAwayGhost(const int& cell) const {
+	if (!inBounds(cell) || !caveEntities[static_cast<size_t>(cell)].isAwayTransition())
+		return false;
+	if (!isOpenForFall(cell)) return false;
+	const Cave::Entity::Direction dir =
+		caveEntities[static_cast<size_t>(cell)].getTransitionDirection();
+	const int dest = getIndex(cell, dir);
+	if (!inBounds(dest)) return false;
+	return isHalfSpeedCrushTarget(getEntityType(dest));
 }
 
 int Cave::Map::fallableReservingCell(const int& cell) const {
@@ -25,6 +49,16 @@ int Cave::Map::fallableReservingCell(const int& cell) const {
 	}
 
 	return OUT_OF_BOUNDS_INDEX;
+}
+
+bool Cave::Map::isCoFallingCompanion(const int& faller, const int& ahead) const {
+	if (!inBounds(ahead) || !isFallableEntity(ahead)) return false;
+	if (!(getEntityFalling(ahead) || caveEntities[static_cast<size_t>(ahead)].airborne
+		|| caveEntities[static_cast<size_t>(ahead)].fallPending))
+		return false;
+	const bool fallerUp = getEntityType(faller) == Cave::Entity::Type::MagicBoulder;
+	const bool aheadUp = getEntityType(ahead) == Cave::Entity::Type::MagicBoulder;
+	return fallerUp == aheadUp;
 }
 
 void Cave::Map::updateFallableEntity(const int& index) {
@@ -58,14 +92,6 @@ void Cave::Map::updateFallableEntityDirection(const int& index, Cave::Entity::Di
 }
 
 bool Cave::Map::handleEntityFalling(const int& index, const int& ahead, const Cave::Entity::Direction& gravity) {
-	// Fallables still dropping through this shaft — don't treat them as solid ground
-	// or every stacked / staggered freefall retriggers Drop+Land each cell.
-	auto isAirborneFallable = [this](int cell) {
-		if (!inBounds(cell) || !isFallableEntity(cell)) return false;
-		return getEntityFalling(cell) || caveEntities[cell].airborne
-			|| caveEntities[cell].fallPending;
-	};
-
 	if (isOpenForFall(ahead)) {
 		if (!getEntityFalling(index) && !caveEntities[index].fallPending) {
 			const bool supportDugOrExploded = inBounds(ahead)
@@ -76,6 +102,11 @@ bool Cave::Map::handleEntityFalling(const int& index, const int& ahead, const Ca
 				return true;
 			}
 		}
+		// Half-speed movers leave a long away ghost that blocks moveEntity until the
+		// slide finishes — clear it so the fallable can enter/crush on the same beat
+		// as full-speed monsters.
+		if (getEntityTransitioning(ahead) && isHalfSpeedCrushAwayGhost(ahead))
+			caveEntities[static_cast<size_t>(ahead)].clearTransition();
 		const bool wasFalling = getEntityFalling(index) || caveEntities[index].airborne;
 		if (moveEntity(index, gravity)) {
 			if (!wasFalling) {
@@ -89,10 +120,12 @@ bool Cave::Map::handleEntityFalling(const int& index, const int& ahead, const Ca
 			caveEntities[ahead].fallPending = false;
 			caveEntities[ahead].airborne = true;
 			const int below = getIndex(ahead, gravity);
+			// Same-gravity airborne companions share the shaft — delay land/slip.
+			// Opposite gravity (magic vs normal) is a head-on meet; land/slip now.
 			const bool delayLand = Cave::Entity::isMagicWall(getEntityType(below))
 				|| (getEntityType(below) == Cave::Entity::Type::JimlinBlock
 					&& Cave::Entity::isDiamondTile(getEntityType(ahead)))
-				|| isAirborneFallable(below);
+				|| isCoFallingCompanion(ahead, below);
 			if (!isOpenForFall(below) && !delayLand) {
 				if (handleEntityLanding(ahead, below)) return true;
 				if (handleEntitySlip(ahead, below, gravity)) return true;
@@ -131,23 +164,30 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		return false;
 	}
 
-	// Another fallable still dropping through this cell — keep falling with it.
+	// Another fallable still dropping through this shaft — keep falling with it.
 	// Settling here cleared falling and spammed Drop/Land every cell in freefall.
-	if (inBounds(ahead) && isFallableEntity(ahead)
-		&& (getEntityFalling(ahead) || caveEntities[ahead].airborne
-			|| caveEntities[ahead].fallPending)) {
+	// Opposite-gravity meetings (magic up vs normal down) are not companions: land/slip.
+	if (isCoFallingCompanion(index, ahead)) {
 		return true;
 	}
 
 	// Bubbled packages soft-land: they fall and settle but never crush.
-	// Dry fish also soft-land on anything except Jim — sit on top, no kill.
+	// Dry fish / squipus / patrol soft-land on anything except Jim — sit on top, no kill.
 	// Coral / compressor never crush on impact (Jim, Jimlin, or monsters).
 	const bool bubbledSoft = isHiveBubbled(index);
-	const bool fishSoft = getEntityType(index) == Cave::Entity::Type::Fish
+	const Cave::Entity::Type fallerType = getEntityType(index);
+	const bool fishSoft = (fallerType == Cave::Entity::Type::Fish
+			|| fallerType == Cave::Entity::Type::Squipus
+			|| fallerType == Cave::Entity::Type::Patrol)
 		&& !Cave::Entity::isPlayer(getEntityType(ahead));
-	const bool coralSoft = getEntityType(index) == Cave::Entity::Type::Coral;
-	const bool compressorSoft = getEntityType(index) == Cave::Entity::Type::Compressor;
-	const bool softLand = bubbledSoft || fishSoft || coralSoft || compressorSoft;
+	const bool coralSoft = fallerType == Cave::Entity::Type::Coral;
+	const bool compressorSoft = fallerType == Cave::Entity::Type::Compressor;
+	const bool shelledSoft = fallerType == Cave::Entity::Type::Shelled
+		&& Cave::Entity::Shelled::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+	const bool sleeperSoft = fallerType == Cave::Entity::Type::Sleeper
+		&& Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+	const bool softLand = bubbledSoft || fishSoft || coralSoft || compressorSoft
+		|| shelledSoft || sleeperSoft;
 
 	if (!softLand
 		&& !caveEntities[index].isFullyInTile()
@@ -169,19 +209,29 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		}
 	}
 
+	// Wait out mid-slide only for normal-speed crushables / Jim. Half-speed
+	// Pyram / Caterpillar / Fusion5 / Patrol stay vulnerable during their into slide
+	// so fallables do not sit idle until the monster finishes entering (or leaves).
 	if (!softLand
 		&& (hasTrait(Cave::Entity::Trait::Crushable, ahead)
 			|| Cave::Entity::isPlayer(getEntityType(ahead)))
-		&& !caveEntities[ahead].isFullyInTile()) {
+		&& !caveEntities[ahead].isFullyInTile()
+		&& !isHalfSpeedCrushTarget(getEntityType(ahead))) {
 		return true;
 	}
 
 	const Cave::Entity::Type landingType = getEntityType(index);
 	const Cave::Entity::Type destType = getEntityType(ahead);
+	// Snow boulder waits for the into-slide to finish so the frost field
+	// appears after the rock has visually landed.
+	const bool zohalLaidLanding = landingType == Cave::Entity::Type::Boulder
+		&& Cave::Entity::Boulder::isZohalMarked(caveEntities[static_cast<size_t>(index)]);
 	if ((landingType == Cave::Entity::Type::Bomb
 		|| landingType == Cave::Entity::Type::HotBoulder
 		|| landingType == Cave::Entity::Type::HotBoulderCracked
 		|| landingType == Cave::Entity::Type::FragileDiamond
+		|| landingType == Cave::Entity::Type::SnowBoulder
+		|| zohalLaidLanding
 		|| destType == Cave::Entity::Type::HotBoulder
 		|| destType == Cave::Entity::Type::HotBoulderCracked
 		|| destType == Cave::Entity::Type::FragileDiamond
@@ -203,11 +253,33 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		return true;
 	}
 
+	const bool snowBoulderImpact = getEntityType(index) == Cave::Entity::Type::SnowBoulder;
+	const bool startZohalShrink = zohalLaidLanding
+		&& !Cave::Entity::Boulder::isZohalShrinkWaving(
+			caveEntities[static_cast<size_t>(index)]);
+
 	setEntityFalling(index, false);
 	caveEntities[index].fallPending = false;
 	caveEntities[index].airborne = false;
 
+	if (snowBoulderImpact)
+		spawnSnowBoulderImpactFreeze(index);
+	if (startZohalShrink) {
+		Cave::Entity::Boulder::startZohalShrinkWave(
+			caveEntities[static_cast<size_t>(index)],
+			static_cast<int>(globalCounter));
+	}
+
 	Cave::Entity::Type type = getEntityType(index);
+	// Soft settle in surface / body elixir — no boulder land thud.
+	const bool quietElixirLand = isElixirSurfaceUnder(index)
+		|| getEntityType(ahead) == Cave::Entity::Type::Elixir;
+	auto playLandSound = [&](bool diamond) {
+		if (quietElixirLand) return;
+		m_game->soundManager.play(diamond
+			? Sound::Effect::DiamondLand
+			: Sound::Effect::Land);
+	};
 
 	// Full trap on compressor: open/release and eat — do not crush the compressor.
 	if (type == Cave::Entity::Type::TrapFull
@@ -258,15 +330,15 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		crackHotBoulder(ahead);
 
 	if (hasTrait(Cave::Entity::Trait::Crushable, ahead)) {
-		// Bubbled hive packages / dry fish settle without crushing whatever they land on.
+		// Bubbled hive packages / dry fish / squipus / patrol settle without crushing.
 		if (softLand) {
-			m_game->soundManager.play(Sound::Effect::Land);
+			playLandSound(false);
 			return false;
 		}
 		// Compressors stack: falling onto another compressor does not crush it.
 		if (type == Cave::Entity::Type::Compressor
 			&& getEntityType(ahead) == Cave::Entity::Type::Compressor) {
-			m_game->soundManager.play(Sound::Effect::Land);
+			playLandSound(false);
 			notifyFusion5Stimulus(index);
 			return false;
 		}
@@ -276,19 +348,15 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		}
 		const bool aheadIsJim = getEntityType(ahead) == Cave::Entity::Type::Jim;
 		if (aheadIsJim && (isJimInvincible(ahead) || jimSteppedIntoCellThisTick(ahead))) {
-			hasTrait(Cave::Entity::Trait::Collectable, index)
-				|| Cave::Entity::usesDiamondImpactSound(type) ?
-				m_game->soundManager.play(Sound::Effect::DiamondLand) :
-				m_game->soundManager.play(Sound::Effect::Land);
+			playLandSound(hasTrait(Cave::Entity::Trait::Collectable, index)
+				|| Cave::Entity::usesDiamondImpactSound(type));
 			notifyFusion5Stimulus(index);
 			return false;
 		}
 		if (Cave::Entity::isJimlin(getEntityType(ahead))
 			&& (getEntityTransitioning(ahead) || jimlinSteppedIntoCellThisTick(ahead))) {
-			hasTrait(Cave::Entity::Trait::Collectable, index)
-				|| Cave::Entity::usesDiamondImpactSound(type) ?
-				m_game->soundManager.play(Sound::Effect::DiamondLand) :
-				m_game->soundManager.play(Sound::Effect::Land);
+			playLandSound(hasTrait(Cave::Entity::Trait::Collectable, index)
+				|| Cave::Entity::usesDiamondImpactSound(type));
 			notifyFusion5Stimulus(index);
 			return false;
 		}
@@ -320,7 +388,7 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		|| type == Cave::Entity::Type::Chrysalis)
 		&& aheadType == Cave::Entity::Type::Ore) {
 		setEntity(ahead, Cave::Entity::OreTransformation());
-		m_game->soundManager.play(Sound::Effect::DiamondLand);
+		playLandSound(true);
 		return false;
 	}
 
@@ -339,16 +407,14 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 
 	if (type == Cave::Entity::Type::HotBoulder) {
 		crackHotBoulder(index);
-		m_game->soundManager.play(Sound::Effect::Land);
+		playLandSound(false);
 		notifyFusion5Stimulus(index);
 		return true;
 	}
 
 	if (!landedOnFragileDiamond) {
-		hasTrait(Cave::Entity::Trait::Collectable, index)
-			|| Cave::Entity::usesDiamondImpactSound(type) ?
-			m_game->soundManager.play(Sound::Effect::DiamondLand) :
-			m_game->soundManager.play(Sound::Effect::Land);
+		playLandSound(hasTrait(Cave::Entity::Trait::Collectable, index)
+			|| Cave::Entity::usesDiamondImpactSound(type));
 	}
 
 	notifyFusion5Stimulus(index);

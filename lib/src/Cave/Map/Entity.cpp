@@ -221,7 +221,15 @@ bool Cave::Map::hasTrait(const Cave::Entity::Trait& trait, const int& index) con
 		if (trait == Tr::Empty || trait == Tr::Free || trait == Tr::Traversable)
 			return false;
 	}
-	return caveEntities[index].hasTrait(trait);
+	if (caveEntities[index].hasTrait(trait))
+		return true;
+	// Surface elixir walks like water — body elixir stays solid.
+	using Tr = Cave::Entity::Trait;
+	if ((trait == Tr::Empty || trait == Tr::Free || trait == Tr::Traversable)
+		&& getEntityType(index) == Cave::Entity::Type::Elixir
+		&& isElixirSurface(index))
+		return true;
+	return false;
 }
 
 bool Cave::Map::hasTrait(const Cave::Entity::Trait& trait, const int& index, const Cave::Entity::Direction& direction) const {
@@ -267,10 +275,9 @@ void Cave::Map::updateEntityTransition(const int& index) {
 		: Cave::Entity::Direction::DOWN;
 	const int ahead = getIndex(index, gravity);
 	if (!inBounds(ahead)) return;
-	// Don't early-settle onto another fallable that's still dropping.
-	if (isFallableEntity(ahead)
-		&& (getEntityFalling(ahead) || caveEntities[ahead].airborne
-			|| caveEntities[ahead].fallPending))
+	// Don't early-settle onto a same-gravity fallable that's still dropping.
+	// Opposite gravity (magic vs normal) is a head-on meet — allow land/slip.
+	if (isCoFallingCompanion(index, ahead))
 		return;
 	if (!hasTrait(Cave::Entity::Trait::Crushable, ahead)
 		&& !Cave::Entity::isPlayer(getEntityType(ahead)))
