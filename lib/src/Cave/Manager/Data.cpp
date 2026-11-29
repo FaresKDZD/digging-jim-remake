@@ -178,6 +178,9 @@ Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 	case 176: return Cave::Entity::Mesmer();
 	case 177: return Cave::Entity::Paragon();
 	case 178: return Cave::Entity::Zohal();
+	case 179: return Cave::Entity::Sand();
+	case 180: return Cave::Entity::Molder();
+	case 181: return Cave::Entity::SoulBullet();
 	default:
 		return Cave::Entity::Space();
 	}
@@ -392,6 +395,9 @@ unsigned char Cave::Data::getTileId(Cave::Entity::Type type) {
 	case T::Mesmer: return 176;
 	case T::Paragon: return 177;
 	case T::Zohal: return 178;
+	case T::Sand: return 179;
+	case T::Molder: return 180;
+	case T::SoulBullet: return 181;
 	default:
 		return 0; // Jim, explosions, fire, etc.
 	}

@@ -69,7 +69,7 @@ add_custom_command(
             $<TARGET_FILE_DIR:DigjimSurvival>/survival
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:DigjimSurvival>
-            "D:/OneDrive/Desktop/games/Digjim/digjim_survival.exe"
+            "D:/OneDrive/Desktop/games/Digjim/DigjimSurvival.exe"
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "D:/OneDrive/Desktop/games/Digjim/survival/saves"
     COMMAND ${CMAKE_COMMAND} -E make_directory

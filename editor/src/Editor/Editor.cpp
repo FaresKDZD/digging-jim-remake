@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <random>
 #ifdef _WIN32
@@ -561,6 +562,9 @@ static char entityTypeToTile(Cave::Entity::Type type)
     case Cave::Entity::Type::Mesmer:              return 176;
     case Cave::Entity::Type::Paragon:             return 177;
     case Cave::Entity::Type::Zohal:               return 178;
+    case Cave::Entity::Type::Sand:                return 179;
+    case Cave::Entity::Type::Molder:              return 180;
+    case Cave::Entity::Type::SoulBullet:          return 181;
     default:                                      return 0;
     }
 }
@@ -681,6 +685,7 @@ void Editor::copySelection(const Cave::Map& map)
     m_clipH = y1 - y0 + 1;
     m_selectionClipboard.resize((size_t)m_clipW * (size_t)m_clipH);
     m_selectionWellPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
+    m_selectionWellCap.assign((size_t)m_clipW * (size_t)m_clipH, 0);
     m_selectionPortalPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
     m_selectionGenomPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
     m_selectionTrapPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
@@ -700,8 +705,10 @@ void Editor::copySelection(const Cave::Map& map)
             }
             else {
                 m_selectionClipboard[i] = entityToTile(e);
-                if (type == Cave::Entity::Type::Well)
+                if (type == Cave::Entity::Type::Well) {
                     m_selectionWellPacked[i] = e.targetIndex;
+                    m_selectionWellCap[i] = Cave::Entity::Well::getCap(e);
+                }
                 if (type == Cave::Entity::Type::Portal)
                     m_selectionPortalPacked[i] = e.targetIndex;
                 if (type == Cave::Entity::Type::Genom
@@ -735,8 +742,11 @@ void Editor::pasteSelection(Cave::Map& map, int destX, int destY)
             tile = 0;
         Cave::Entity::Base e = Cave::Data::getTileEntity(tile);
         if (tile == 54 && (size_t)clipI < m_selectionWellPacked.size()
-            && m_selectionWellPacked[clipI] != 0)
+            && m_selectionWellPacked[clipI] != 0) {
             e.targetIndex = m_selectionWellPacked[clipI];
+            if ((size_t)clipI < m_selectionWellCap.size() && m_selectionWellCap[clipI] > 0)
+                Cave::Entity::Well::setCap(e, m_selectionWellCap[clipI]);
+        }
         if (tile == 49 && (size_t)clipI < m_selectionPortalPacked.size())
             e.targetIndex = m_selectionPortalPacked[clipI];
         if ((tile == 121 || tile == 123 || tile == 139)
@@ -1771,6 +1781,47 @@ bool Editor::run()
         }
     };
 
+    sf::Shader zohalBoulderWaveShader;
+    bool zohalBoulderWaveOk = zohalBoulderWaveShader.loadFromFile(
+        "./assets/shaders/zohal_boulder_wave.frag", sf::Shader::Type::Fragment);
+    if (zohalBoulderWaveOk) {
+        zohalBoulderWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        zohalBoulderWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        zohalBoulderWaveShader.setUniform("rtSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        zohalBoulderWaveShader.setUniform("centerCount", 0);
+        for (int i = 0; i < Cave::Entity::Boulder::WAVE_CENTER_CAP; ++i) {
+            zohalBoulderWaveShader.setUniform(
+                ("center" + std::to_string(i)).c_str(), sf::Glsl::Vec2{ 0.f, 0.f });
+            zohalBoulderWaveShader.setUniform(
+                ("age" + std::to_string(i)).c_str(), 0.f);
+            zohalBoulderWaveShader.setUniform(
+                ("mode" + std::to_string(i)).c_str(), 0.f);
+        }
+    }
+
+    auto bindCenterTileWaves = [&](sf::Shader& shader,
+        const std::vector<Cave::Map::ZohalBoulderWaveFx>& waves, int offset) {
+        const int total = static_cast<int>(waves.size());
+        const int n = std::clamp(total - offset, 0, Cave::Entity::Boulder::WAVE_CENTER_CAP);
+        shader.setUniform("centerCount", n);
+        for (int i = 0; i < Cave::Entity::Boulder::WAVE_CENTER_CAP; ++i) {
+            if (i < n) {
+                const auto& w = waves[static_cast<size_t>(offset + i)];
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ w.origin.x, w.origin.y });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), w.age);
+                shader.setUniform(("mode" + std::to_string(i)).c_str(),
+                    static_cast<float>(w.mode));
+            }
+            else {
+                shader.setUniform(("center" + std::to_string(i)).c_str(),
+                    sf::Glsl::Vec2{ 0.f, 0.f });
+                shader.setUniform(("age" + std::to_string(i)).c_str(), 0.f);
+                shader.setUniform(("mode" + std::to_string(i)).c_str(), 0.f);
+            }
+        }
+    };
+
     sf::Shader puppeteerWaveShader;
     bool puppeteerWaveOk = puppeteerWaveShader.loadFromFile(
         "./assets/shaders/puppeteer_wave.frag", sf::Shader::Type::Fragment);
@@ -1994,6 +2045,31 @@ bool Editor::run()
                 destRt.setView(screenView);
                 destRt.clear(sf::Color::Black);
                 destRt.draw(sf::Sprite(*caveTex), &sentinelWaveShader);
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
+        if (zohalBoulderWaveOk
+            && (map.hasZohalBoulderWaveFx() || map.hasSoulSuckWaveFx())) {
+            const sf::Vector2f c = caveCamera.getCenter();
+            const sf::Vector2f s = caveCamera.getSize();
+            zohalBoulderWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+            zohalBoulderWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+
+            std::vector<Cave::Map::ZohalBoulderWaveFx> centerWaves = map.zohalBoulderWaveFx();
+            const auto& soulWaves = map.soulSuckWaveFx();
+            centerWaves.insert(centerWaves.end(), soulWaves.begin(), soulWaves.end());
+
+            const int waveTotal = static_cast<int>(centerWaves.size());
+            for (int offset = 0; offset < waveTotal;
+                offset += Cave::Entity::Boulder::WAVE_CENTER_CAP) {
+                bindCenterTileWaves(zohalBoulderWaveShader, centerWaves, offset);
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                destRt.draw(sf::Sprite(*caveTex), &zohalBoulderWaveShader);
                 destRt.display();
                 caveTex = &destRt.getTexture();
                 fromScene = !fromScene;
@@ -3053,6 +3129,34 @@ bool Editor::run()
                         ImDrawList* dl = ImGui::GetWindowDrawList();
                         dl->AddRectFilled(tp, ImVec2(tp.x + ts.x, tp.y + ts.y), ImGui::GetColorU32(kEditorBeige));
                         dl->AddText(tp, ImGui::GetColorU32(kEditorBlack), rateTitle);
+                    }
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Cap");
+                    {
+                        auto& wellEnt = map.caveEntities[wellPropsIndex];
+                        static int editingWell = -1;
+                        static char capBuf[8] = {};
+                        if (editingWell != wellPropsIndex) {
+                            editingWell = wellPropsIndex;
+                            std::snprintf(capBuf, sizeof(capBuf), "%d", W::getCap(wellEnt));
+                        }
+                        ImGui::SetNextItemWidth(-1.f);
+                        ImGui::InputText("##well_cap", capBuf, sizeof(capBuf),
+                            ImGuiInputTextFlags_CharsDecimal
+                            | ImGuiInputTextFlags_AutoSelectAll);
+                        if (ImGui::IsItemDeactivatedAfterEdit()) {
+                            int parsed = std::atoi(capBuf);
+                            if (capBuf[0] == '\0' || parsed < W::CAP_MIN)
+                                parsed = W::CAP_MIN;
+                            if (parsed > W::CAP_MAX)
+                                parsed = W::CAP_MAX;
+                            parsed = W::clampCap(parsed);
+                            if (parsed != W::getCap(wellEnt)) {
+                                W::setCap(wellEnt, parsed);
+                                m_isDirty = true;
+                            }
+                            std::snprintf(capBuf, sizeof(capBuf), "%d", parsed);
+                        }
                     }
                     const int newPacked = W::pack(monster, rate);
                     if (newPacked != packed)

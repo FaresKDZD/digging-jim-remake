@@ -9,9 +9,11 @@
 namespace Cave {
 
     /// @brief Per-well spawn settings stored alongside cave tile data.
+    /// WELL chunk v1 stored only `packed`; v2 adds `cap` (max alive from this well).
     struct WellRecord {
         uint16_t index = 0;
         int32_t packed = 0;
+        int32_t cap = Entity::Well::CAP_DEFAULT;
     };
 
     /// @brief Per-portal id/link stored alongside cave tile data.

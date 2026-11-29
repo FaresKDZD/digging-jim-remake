@@ -222,6 +222,9 @@ namespace Cave::Entity {
         Mesmer,
         Paragon,
         Zohal,
+        Sand,
+        Molder,
+        SoulBullet,
     };
 
     inline bool isLandmine(Type type) {
@@ -256,7 +259,7 @@ namespace Cave::Entity {
     inline bool isDirtLike(Type type) {
         return type == Type::Dirt || type == Type::Chum || type == Type::Magma
             || type == Type::Moss || type == Type::Snow || type == Type::Nebula
-            || type == Type::NebulaRegen;
+            || type == Type::NebulaRegen || type == Type::Sand;
     }
 
     inline bool isMacowEgg(Type type) {
@@ -451,6 +454,8 @@ namespace Cave::Entity {
         case Type::FunnelCrazed:
         case Type::Mesmer:
         case Type::Zohal:
+        case Type::Molder:
+        case Type::SoulBullet:
             return true;
         default:
             return false;

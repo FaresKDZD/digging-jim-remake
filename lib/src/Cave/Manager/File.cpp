@@ -149,6 +149,25 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
         const bool isGmut = magic[0] == 'G' && magic[1] == 'M' && magic[2] == 'U' && magic[3] == 'T';
         const bool isCosm = magic[0] == 'C' && magic[1] == 'O' && magic[2] == 'S' && magic[3] == 'M';
         const bool isName = magic[0] == 'N' && magic[1] == 'A' && magic[2] == 'M' && magic[3] == 'E';
+        if (isWell) {
+            const uint32_t version = readReversedUint32(verBytes);
+            const int recSize = (version >= 2) ? 12 : 8;
+            for (uint32_t n = 0; n < count; ++n) {
+                char rec[12] = {};
+                if (!file.read(rec, recSize)) break;
+                const uint16_t caveIndex = readReversedUint16(&rec[0]);
+                if (caveIndex >= caveFile.caves.size()) continue;
+                Cave::WellRecord well;
+                well.index = readReversedUint16(&rec[2]);
+                well.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
+                well.cap = (version >= 2)
+                    ? Cave::Entity::Well::clampCap(
+                        static_cast<int>(readReversedUint32(&rec[8])))
+                    : Cave::Entity::Well::CAP_DEFAULT;
+                caveFile.caves[caveIndex].wells.push_back(well);
+            }
+            continue;
+        }
         if (isName) {
             for (uint32_t n = 0; n < count; ++n) {
                 char rec[4] = {};
@@ -220,13 +239,7 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
             if (!file.read(rec, 8)) break;
             const uint16_t caveIndex = readReversedUint16(&rec[0]);
             if (caveIndex >= caveFile.caves.size()) continue;
-            if (isWell) {
-                Cave::WellRecord well;
-                well.index = readReversedUint16(&rec[2]);
-                well.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
-                caveFile.caves[caveIndex].wells.push_back(well);
-            }
-            else if (isPort) {
+            if (isPort) {
                 Cave::PortalRecord portal;
                 portal.index = readReversedUint16(&rec[2]);
                 portal.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
@@ -265,7 +278,7 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
                 caveFile.caves[caveIndex].properties.genomMutations = readReversedUint32(&rec[4]);
             }
         }
-        if (!isWell && !isPort && !isGenm && !isBubl && !isWatr && !isChum && !isLava && !isPlan && !isMoss && !isRose && !isGmut) break;
+        if (!isPort && !isGenm && !isBubl && !isWatr && !isChum && !isLava && !isPlan && !isMoss && !isRose && !isGmut) break;
     }
 
     return caveFile;
@@ -312,8 +325,38 @@ void Cave::File::saveToFile(const Cave::File& caveFile, const std::string& fullP
         file.write(cave.tileData.data(), static_cast<std::streamsize>(cave.tileData.size()));
     }
 
-    const char wellMagic[4] = { 'W', 'E', 'L', 'L' };
-    writePackedChunk(file, wellMagic, caveFile.caves, &Cave::Data::wells);
+    {
+        uint32_t wellCount = 0;
+        for (const auto& cave : caveFile.caves)
+            wellCount += static_cast<uint32_t>(cave.wells.size());
+        if (wellCount > 0) {
+            const char wellMagic[4] = { 'W', 'E', 'L', 'L' };
+            file.write(wellMagic, 4);
+            writeUint32LE(file, 2); // v2: packed + spawn cap
+            writeUint32LE(file, wellCount);
+            for (uint16_t caveIndex = 0; caveIndex < static_cast<uint16_t>(caveFile.caves.size()); ++caveIndex) {
+                for (const auto& well : caveFile.caves[caveIndex].wells) {
+                    char bytes[12] = {};
+                    bytes[0] = static_cast<char>(caveIndex & 0xFF);
+                    bytes[1] = static_cast<char>((caveIndex >> 8) & 0xFF);
+                    bytes[2] = static_cast<char>(well.index & 0xFF);
+                    bytes[3] = static_cast<char>((well.index >> 8) & 0xFF);
+                    const uint32_t packed = static_cast<uint32_t>(well.packed);
+                    bytes[4] = static_cast<char>(packed & 0xFF);
+                    bytes[5] = static_cast<char>((packed >> 8) & 0xFF);
+                    bytes[6] = static_cast<char>((packed >> 16) & 0xFF);
+                    bytes[7] = static_cast<char>((packed >> 24) & 0xFF);
+                    const uint32_t cap = static_cast<uint32_t>(
+                        Cave::Entity::Well::clampCap(well.cap));
+                    bytes[8] = static_cast<char>(cap & 0xFF);
+                    bytes[9] = static_cast<char>((cap >> 8) & 0xFF);
+                    bytes[10] = static_cast<char>((cap >> 16) & 0xFF);
+                    bytes[11] = static_cast<char>((cap >> 24) & 0xFF);
+                    file.write(bytes, 12);
+                }
+            }
+        }
+    }
     const char portMagic[4] = { 'P', 'O', 'R', 'T' };
     writePackedChunk(file, portMagic, caveFile.caves, &Cave::Data::portals);
     {

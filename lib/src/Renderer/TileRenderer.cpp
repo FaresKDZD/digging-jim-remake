@@ -401,6 +401,70 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
             const bool patrolFrame = prevTex >= Cave::Entity::Patrol::FRAME_BASE
                 && prevTex < Cave::Entity::Patrol::FRAME_BASE
                     + Cave::Entity::Patrol::FRAME_COUNT;
+
+            // Viro mount: full-tile Viro slides onto the host and stays overlaid on top.
+            // Never stamp Space floor under the host (that blacks out the monster) and
+            // never crop — both caused direction-dependent sliding black seams.
+            // MOUNTING distinguishes infect from Predator/Compressor eating Viro.
+            const bool viroMountRide = entity.isIntoTransition()
+                && viroFrame
+                && entity.viroInfestOverlay == Cave::Entity::Viro::MOUNTING
+                && entity.getType() != Cave::Entity::Type::Viro
+                && entity.getType() != Cave::Entity::Type::ViroExplosion
+                && Cave::Entity::isMonster(entity.getType());
+            if (viroMountRide) {
+                clearTileVerts(tri, 6);
+                clearTileVerts(&m_vertices[index * 12 + 6], 6);
+
+                const int hostTex = entity.getCurrentTextureIndex();
+                const bool hostGenom = entity.getType() == Cave::Entity::Type::Genom
+                    && Cave::Entity::Genom::hasLook(entity);
+                const bool hostFish = entity.getType() == Cave::Entity::Type::Fish
+                    && Cave::Entity::Fish::hasLook(entity);
+                if (hostGenom) {
+                    const sf::IntRect ep = { { 0, 0 }, { 32, 32 } };
+                    const sf::IntRect tp = { { 0, 0 }, { 32, 32 } };
+                    const int frame = hostTex != Cave::Entity::NO_TEXTURE_INDEX
+                        ? Cave::Entity::Genom::frameFromBgTexture(hostTex) : 0;
+                    pushGenomLayers(entity, entity.spawnCredit, frame, baseX, baseY, ep, tp, index);
+                }
+                else if (hostTex != Cave::Entity::NO_TEXTURE_INDEX) {
+                    const sf::Vector2i textureCoords = {
+                        hostTex % m_tilesetCols, hostTex / m_tilesetCols };
+                    const float tw = (float)m_tilesize.x;
+                    const float th = (float)m_tilesize.y;
+                    const sf::Color hostTint = hostFish
+                        ? Cave::Entity::Fish::spriteTint(entity.spawnCredit)
+                        : tint;
+                    OverlayQuad q;
+                    q.px1 = baseX;
+                    q.py1 = baseY;
+                    q.px2 = baseX + tw;
+                    q.py2 = baseY + th;
+                    q.tx1 = (float)(textureCoords.x * (int)m_tilesize.x);
+                    q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y);
+                    q.tx2 = (float)((textureCoords.x + 1) * (int)m_tilesize.x);
+                    q.ty2 = (float)((textureCoords.y + 1) * (int)m_tilesize.y);
+                    q.tint = hostTint;
+                    q.cellIndex = index;
+                    overlays.push_back(q);
+                }
+
+                const int disp = entity.getTransitionDisplacement();
+                float ox = 0.f, oy = 0.f;
+                switch (entity.getTransitionDirection()) {
+                case Cave::Entity::Direction::RIGHT: ox = (float)(disp - 32); break;
+                case Cave::Entity::Direction::LEFT:  ox = (float)(32 - disp); break;
+                case Cave::Entity::Direction::DOWN:  oy = (float)(disp - 32); break;
+                case Cave::Entity::Direction::UP:    oy = (float)(32 - disp); break;
+                default: break;
+                }
+                // Always-on-top so the body is never clipped by later tiles' black Space.
+                if (wormSlideCount < 96)
+                    wormSlides[wormSlideCount++] = { baseX + ox, baseY + oy, prevTex, sf::Color::White };
+                index++;
+                continue;
+            }
             // Empty-tile caterpillar/patrol into: full-body slide (avoids half-speed crop seams).
             // Eating a cooked egg keeps the normal into crop so the egg phases under it
             // like Predator sliding onto prey.
@@ -584,7 +648,9 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                         || entity.getType() == Cave::Entity::Type::Elixir)));
             if (intoSlide || awaySlide) {
                 // Cosmic parasite/viro overlays: no Space floor — host shows through alpha.
+                // Away vacates still need the Space floor (floor-only for Viro mount).
                 const bool alphaOverHost = !underlaySpaceForAlpha
+                    && !awaySlide
                     && (entity.getType() == Cave::Entity::Type::Parasite || parasiteFrame
                         || entity.getType() == Cave::Entity::Type::Viro || viroFrame);
                 if (alphaOverHost) {

@@ -90,6 +90,7 @@ namespace Cave::Entity {
             case Type::ChargerBody:
             case Type::Mole:
             case Type::Compressor:
+            case Type::FunnelCrazed:
                 return false;
             default:
                 return true;

@@ -26,6 +26,9 @@ namespace Cave::Entity {
         static constexpr int FRAME_COUNT = 8;
         /// @brief Hold time after arriving (~0.2s at 8 game ticks/sec), same as Jelly.
         static constexpr int HOLD_TICKS = 2;
+        /// @brief Ticks after form finishes before a Molder may convert (~0.5s at 8 ticks/sec).
+        /// dutyTicks stores age since fully formed (capped at MATURE_TICKS).
+        static constexpr int MATURE_TICKS = 4;
 
         /// @brief Chance per surface elixir tick to spawn a forming Soul above (0–1000).
         static constexpr int SPAWN_CHANCE = 4;
@@ -37,12 +40,24 @@ namespace Cave::Entity {
             : Base(Type::Soul, forming ? formAnimation() : idleAnimation()) {
             // Not Crushable ? fallables settle on Souls instead of detonating them.
             direction = Cave::Entity::getRandomDirection();
-            if (forming)
+            if (forming) {
                 spawnCredit = MODE_FORMING;
+                dutyTicks = 0;
+            }
+            else {
+                dutyTicks = MATURE_TICKS;
+            }
         }
 
         static bool isForming(const Base& ent) {
             return ent.getType() == Type::Soul && ent.spawnCredit == MODE_FORMING;
+        }
+
+        /// @brief True once the Soul has been fully formed for MATURE_TICKS.
+        static bool isMature(const Base& ent) {
+            return ent.getType() == Type::Soul
+                && ent.spawnCredit != MODE_FORMING
+                && ent.dutyTicks >= MATURE_TICKS;
         }
 
         /// @brief True while still occupying the elixir cell it formed from (homeIndex).

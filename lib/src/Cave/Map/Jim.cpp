@@ -791,6 +791,8 @@ bool Cave::Map::isImpactFreezeImmune(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Chaos:
 	case Cave::Entity::Type::Charger:
 	case Cave::Entity::Type::ChargerBody:
+	case Cave::Entity::Type::Soul:
+	case Cave::Entity::Type::FunnelCrazed:
 		return true;
 	default:
 		return false;
@@ -867,9 +869,14 @@ void Cave::Map::updateImpactFreeze() {
 				if (!impactFreezeCellActive(z, cell)) continue;
 				const Cave::Entity::Type type = getEntityType(cell);
 				const bool frostFallable = isFallableEntity(cell);
-				const bool frostMonster = Cave::Entity::isMonster(type)
-					&& type != Cave::Entity::Type::Coral
-					&& type != Cave::Entity::Type::CoralBud;
+				// Yeti/Sleeper path: frost under the occupant, then redraw them on top.
+				// Include freeze-immune types that are not isMonster (Soul) and keep
+				// God/Chaos/Charger/FunnelCrazed on the same underlay+overdraw path.
+				const bool frostOccupant =
+					isImpactFreezeImmune(type)
+					|| (Cave::Entity::isMonster(type)
+						&& type != Cave::Entity::Type::Coral
+						&& type != Cave::Entity::Type::CoralBud);
 				// Surface elixir is passable like water — show frost under the strip overlay.
 				const bool frostElixirSurface =
 					(type == Cave::Entity::Type::Elixir && isElixirSurface(cell))
@@ -878,7 +885,7 @@ void Cave::Map::updateImpactFreeze() {
 					|| type == Cave::Entity::Type::Water
 					|| frostElixirSurface
 					|| frostFallable
-					|| frostMonster;
+					|| frostOccupant;
 
 				if (frostGround && !frostDrawn[static_cast<size_t>(cell)]) {
 					frostDrawn[static_cast<size_t>(cell)] = 1;
@@ -888,7 +895,7 @@ void Cave::Map::updateImpactFreeze() {
 					frost.frame = zonePair; // frames 0–1
 					m_impactFreezeZoneDraws.push_back(frost);
 				}
-				if ((frostFallable || frostMonster)
+				if ((frostFallable || frostOccupant)
 					&& !overdrawDrawn[static_cast<size_t>(cell)]) {
 					const auto& ent = caveEntities[static_cast<size_t>(cell)];
 					const int tex = ent.getCurrentTextureIndex();
@@ -1889,18 +1896,18 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 	m_emeraldCheckpoint = std::move(snap);
 }
 
-bool Cave::Map::tryEmeraldCheckpointRespawn() {
+bool Cave::Map::applyEmeraldCheckpointReload() {
 	if (!m_emeraldCheckpoint.active) return false;
-	EmeraldCheckpoint snap = std::move(m_emeraldCheckpoint);
-	m_emeraldCheckpoint = {};
+	// Copy — keep the latest checkpoint armed for subsequent deaths.
+	const EmeraldCheckpoint snap = m_emeraldCheckpoint;
 
-	caveEntities = std::move(snap.entities);
-	m_coveredGate = std::move(snap.coveredGate);
-	m_waterUnder = std::move(snap.waterUnder);
-	m_elixirSurfaceUnder = std::move(snap.elixirSurfaceUnder);
-	m_cosmicUnder = std::move(snap.cosmicUnder);
-	m_cosmicOver = std::move(snap.cosmicOver);
-	m_inventoryOrder = std::move(snap.inventoryOrder);
+	caveEntities = snap.entities;
+	m_coveredGate = snap.coveredGate;
+	m_waterUnder = snap.waterUnder;
+	m_elixirSurfaceUnder = snap.elixirSurfaceUnder;
+	m_cosmicUnder = snap.cosmicUnder;
+	m_cosmicOver = snap.cosmicOver;
+	m_inventoryOrder = snap.inventoryOrder;
 	m_inventorySelected = snap.inventorySelected;
 	m_hollowCarried = snap.hollowCarried;
 	m_timeBombsCarried = snap.timeBombsCarried;
@@ -1910,7 +1917,7 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	m_macowEggsCarried = snap.macowEggsCarried;
 	m_macowCookedEggsCarried = snap.macowCookedEggsCarried;
 	m_emptyTrapsCarried = snap.emptyTrapsCarried;
-	m_fullTrapsCarried = std::move(snap.fullTrapsCarried);
+	m_fullTrapsCarried = snap.fullTrapsCarried;
 	m_trapSlideUnder.clear();
 	m_jimInvincibleFrames = snap.jimInvincibleFrames;
 	m_jimPyrobeFrames = snap.jimPyrobeFrames;
@@ -1948,6 +1955,7 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 		}
 	}
 
+	// CaveLoad already wiped collected/time — restore progress from the emerald snap.
 	m_game->setCollected(snap.collected);
 	m_game->setScore(snap.score);
 	m_game->setTimeTicks(snap.timeTicks);
@@ -1961,16 +1969,21 @@ bool Cave::Map::tryEmeraldCheckpointRespawn() {
 	m_game->soundManager.fadeOut(Sound::Effect::Puppeteer);
 	m_game->soundManager.fadeOut(Sound::Effect::Quasar);
 	m_game->soundManager.fadeOut(Sound::Effect::Sentinel);
-	m_game->sendSignal(GameSignal::CaveCheckpointResume);
-	m_state = Cave::State::Play;
-	m_snapCameraToJim = true;
+
+	// Same uncover animation as a normal cave reload, but Jim is already at the checkpoint.
+	m_loadRate = CAVE_LOAD_RATE;
+	m_loaded.assign(static_cast<size_t>(width * height), false);
+	m_state = Cave::State::Load;
+	m_emeraldSkipIntro = true;
+	m_cameraStartOverride = inBounds(cell) ? cell : OUT_OF_BOUNDS_INDEX;
+	m_snapCameraToJim = false;
 	m_jimMovedThisTick = false;
+	m_introDelayOccurred = false;
 	return true;
 }
 
 void Cave::Map::notifyPlayerKilled() {
-	if (tryEmeraldCheckpointRespawn())
-		return;
+	// Always Fail → End cover → CaveLoad (life--). Emerald restore happens on reload.
 	m_game->sendSignal(GameSignal::CaveFail);
 	m_state = Cave::State::Fail;
 }

@@ -65,6 +65,19 @@ namespace Cave::Entity {
             return isInfected(entity) || isMounting(entity);
         }
 
+        /// @brief Hold host movement while mounting or the one-shot infest strip plays.
+        /// After the overlay finishes the host may walk again until burst.
+        /// Compressor is stationary and must keep running its suck/spit AI while infected.
+        static bool isHoldingHost(const Base& entity) {
+            if (entity.getType() == Type::Compressor) return false;
+            if (isMounting(entity)) return true;
+            if (entity.viroInfectFrames <= 0 || entity.viroInfestOverlay < 0)
+                return false;
+            const int elapsed = INFECT_FRAMES - entity.viroInfectFrames;
+            const int local = elapsed / FRAMES_PER_TICK;
+            return local < INFEST_COUNT;
+        }
+
         static int infestTexture(int localFrame) {
             if (localFrame < 0) localFrame = 0;
             if (localFrame >= INFEST_COUNT) localFrame = INFEST_COUNT - 1;

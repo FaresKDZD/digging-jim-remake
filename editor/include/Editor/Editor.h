@@ -429,6 +429,7 @@ private:
     int  m_clipW = 0, m_clipH = 0;
     std::vector<char> m_selectionClipboard;
     std::vector<int32_t> m_selectionWellPacked;
+    std::vector<int32_t> m_selectionWellCap;
     std::vector<int32_t> m_selectionPortalPacked;
     std::vector<int32_t> m_selectionGenomPacked;
     std::vector<int32_t> m_selectionTrapPacked;

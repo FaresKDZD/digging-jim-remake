@@ -168,8 +168,10 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 
 	for (const auto& well : wells) {
 		const int index = static_cast<int>(well.index);
-		if (inBounds(index) && getEntityType(index) == Cave::Entity::Type::Well)
+		if (inBounds(index) && getEntityType(index) == Cave::Entity::Type::Well) {
 			caveEntities[index].targetIndex = well.packed;
+			Cave::Entity::Well::setCap(caveEntities[index], well.cap);
+		}
 	}
 
 	for (const auto& portal : portals) {
@@ -300,6 +302,8 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_playerParasite.fill(0);
 	m_jimGateComboHeld = false;
 	m_emeraldCheckpoint = {};
+	m_emeraldSkipIntro = false;
+	m_cameraStartOverride = OUT_OF_BOUNDS_INDEX;
 	m_explosionDepth = 0;
 	m_playerKillPending = false;
 
@@ -376,6 +380,7 @@ void Cave::Map::clearFunnelSimState() {
 			F::setMode(ent, F::MODE_WANDER);
 			ent.targetIndex = OUT_OF_BOUNDS_INDEX;
 			ent.extra = 0;
+			F::clearSoulWave(ent);
 			ent.setAnimation(F::idleAnimation());
 		}
 		else if (type == Cave::Entity::Type::FunnelCrazed) {
@@ -796,6 +801,10 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 		w.origin.y += py;
 	}
 	for (auto& w : m_zohalBoulderWaveFx) {
+		w.origin.x += px;
+		w.origin.y += py;
+	}
+	for (auto& w : m_soulSuckWaveFx) {
 		w.origin.x += px;
 		w.origin.y += py;
 	}
@@ -1292,6 +1301,7 @@ void Cave::Map::collectWellRecords(std::vector<Cave::WellRecord>& out) const {
 		Cave::WellRecord rec;
 		rec.index = static_cast<uint16_t>(index);
 		rec.packed = caveEntities[index].targetIndex;
+		rec.cap = Cave::Entity::Well::getCap(caveEntities[index]);
 		out.push_back(rec);
 	}
 }

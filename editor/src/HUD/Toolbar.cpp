@@ -353,6 +353,7 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
     tool("Mesmer",                   "",  HUD::Editor::Panel::MesmerSlotX, HUD::Editor::Panel::MesmerSlotY, Cave::Entity::Type::Mesmer);
     tool("Paragon",                  "",  HUD::Editor::Panel::ParagonSlotX, HUD::Editor::Panel::ParagonSlotY, Cave::Entity::Type::Paragon);
     tool("Zohal",                    "",  HUD::Editor::Panel::ZohalSlotX, HUD::Editor::Panel::ZohalSlotY, Cave::Entity::Type::Zohal);
+    tool("Sand",                     "",  HUD::Editor::Panel::SandSlotX, HUD::Editor::Panel::SandSlotY, Cave::Entity::Type::Sand);
 }
 
 void HUD::Editor::Toolbar::drawToolsMenu(HUD::Editor::Panel* editorPanel)

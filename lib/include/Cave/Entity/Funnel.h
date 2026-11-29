@@ -24,6 +24,13 @@ namespace Cave::Entity {
         static constexpr int SUCK_RADIUS = 5;
         static constexpr int SOULS_TO_CRAZE = 10;
 
+        /// @brief Soul-suck ripple duration in logic frames (~0.2s at 64fps).
+        static constexpr int SOUL_WAVE_FRAMES = 13;
+        /// @brief Into-slide length while absorbing (~8 frames at inc=4).
+        static constexpr int SOUL_SLIDE_FRAMES = 8;
+        /// @brief Arm the ripple when a targeting Soul is this close (Chebyshev).
+        static constexpr int SOUL_WAVE_ARM_DIST = 1;
+
         static constexpr int MODE_WANDER = 0;
         /// @brief Mid soul-into slide under the funnel body.
         static constexpr int MODE_ABSORB = 1;
@@ -36,12 +43,19 @@ namespace Cave::Entity {
             direction = Cave::Entity::getRandomDirection();
             spawnCredit = MODE_WANDER;
             stuckTicks = 0;
+            dutyTicks = -1;
         }
 
         static int mode(const Base& ent) { return ent.spawnCredit; }
         static void setMode(Base& ent, int m) { ent.spawnCredit = m; }
         static int soulsCollected(const Base& ent) { return ent.stuckTicks; }
         static void setSoulsCollected(Base& ent, int n) { ent.stuckTicks = n; }
+
+        /// @brief dutyTicks stores soul-suck wave start frame (-1 = inactive).
+        static int soulWaveStart(const Base& ent) { return ent.dutyTicks; }
+        static void setSoulWaveStart(Base& ent, int frame) { ent.dutyTicks = frame; }
+        static void clearSoulWave(Base& ent) { ent.dutyTicks = -1; }
+        static bool hasSoulWave(const Base& ent) { return ent.dutyTicks >= 0; }
 
         static bool isFunnelTexture(int tex) {
             return (tex >= FRAME_BASE && tex < FRAME_BASE + FRAME_COUNT)
@@ -74,6 +88,7 @@ namespace Cave::Entity {
      * @class FunnelCrazed
      * @brief Temporary unkillable chase form after a Funnel banks 10 Souls.
      * Wears elixir color waves; lasts CRAZE_TICKS then plays become reverse and reverts.
+     * Immune to impact freeze (moves through frost like Yeti), Puppeteer, and Viro.
      */
     class FunnelCrazed : public Base {
     public:

@@ -4,15 +4,16 @@
 #include <cmath>
 
 sf::Vector2f Cave::Map::getCameraStartLocation() const {
-	if (m_startDoorIndex == OUT_OF_BOUNDS_INDEX) {
+	const int focus = inBounds(m_cameraStartOverride) ? m_cameraStartOverride : m_startDoorIndex;
+	if (focus == OUT_OF_BOUNDS_INDEX) {
 		return { 0, 0 };
 	}
-	const float doorX = static_cast<float>((m_startDoorIndex % width) * 32);
-	const float doorY = static_cast<float>((m_startDoorIndex / width) * 32) + 16.f;
+	const float doorX = static_cast<float>((focus % width) * 32);
+	const float doorY = static_cast<float>((focus / width) * 32) + 16.f;
 	// Vanilla pans from a nearby corner of the view, not the far corner of a huge cave.
 	constexpr float viewW = 640.f;
 	constexpr float viewH = 480.f;
-	if (m_startDoorIndex < width * height / 2) {
+	if (focus < width * height / 2) {
 		return { doorX + viewW, doorY + viewH };
 	}
 	return { doorX - viewW, doorY - viewH };

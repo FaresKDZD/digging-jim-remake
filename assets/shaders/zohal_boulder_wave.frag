@@ -1,5 +1,6 @@
 uniform sampler2D texture;
-// Zohal boulder waves: mode 0 = release expand-out, mode 1 = land shrink-in.
+// Zohal boulder waves (~0.2s): mode 0 = release expand-out, mode 1 = land shrink-in.
+// Kept tight to the boulder tile (~half-tile radius).
 uniform vec2 center0;
 uniform vec2 center1;
 uniform vec2 center2;
@@ -70,7 +71,8 @@ void main()
     vec2 viewUv = vec2(ndc.x, 1.0 - ndc.y);
     vec2 world = viewCenter + (viewUv - vec2(0.5)) * viewSize;
 
-    const float maxRadius = 1.25;
+    // ~0.55 tiles from centre ? boulder footprint with tiny bleed.
+    const float maxRadius = 0.55;
     float bestRing = 0.0;
     float bestFade = 0.0;
     float bestShrink = 0.0;
@@ -86,39 +88,34 @@ void main()
             continue;
 
         float shrinkMode = step(0.5, waveMode(i));
-        // Release fades late; shrink holds until the end so the collapse reads.
-        float lifeFade = mix(
-            1.0 - smoothstep(0.80, 1.0, age),
-            1.0 - smoothstep(0.90, 1.0, age),
-            shrinkMode);
+        float lifeFade = 1.0 - smoothstep(0.72, 1.0, age);
         if (lifeFade < 0.001)
             continue;
 
         vec2 center = waveCenter(i);
         vec2 dTiles = (world - center) / 32.0;
         float dist = length(dTiles);
-        if (dist > maxRadius + 0.45)
+        if (dist > maxRadius + 0.12)
             continue;
 
-        // Expand out on release; collapse inward on land.
         float radius = mix(age, 1.0 - age, shrinkMode) * maxRadius;
         float band = abs(dist - radius);
-        float crest = 1.0 - smoothstep(0.0, mix(0.42, 0.50, shrinkMode), band);
-        float trailSpan = mix(0.85, 1.05, shrinkMode);
+        // Tighter crest, denser trail — more punch inside the same radius.
+        float crest = 1.0 - smoothstep(0.0, 0.22, band);
+        float trailSpan = 0.38;
         float trailAlong = mix(radius - dist, dist - radius, shrinkMode);
         float trail = 1.0 - smoothstep(0.0, trailSpan, max(trailAlong, 0.0));
         float birth = mix(radius, maxRadius - radius, shrinkMode);
-        trail *= smoothstep(0.0, 0.25, birth) * 0.45;
-        crest = max(crest, trail * (1.0 - smoothstep(0.0, 0.55, band)));
-
-        crest *= smoothstep(0.0, 0.18, birth);
-        crest *= 1.0 - smoothstep(maxRadius - 0.15, maxRadius + 0.25, dist);
+        trail *= smoothstep(0.0, 0.05, birth) * 0.75;
+        crest = max(crest, trail * (1.0 - smoothstep(0.0, 0.28, band)));
+        crest *= smoothstep(0.0, 0.04, birth);
+        crest *= 1.0 - smoothstep(maxRadius - 0.06, maxRadius + 0.10, dist);
+        crest = min(crest * 1.35, 1.35);
 
         float ring = crest * lifeFade;
         vec2 push = (dist > 0.001) ? (dTiles / dist) : vec2(0.0);
-        // Shrink pulls toward centre; release pushes outward.
         push *= mix(1.0, -1.0, shrinkMode);
-        if (dist < 0.04)
+        if (dist < 0.02)
             push = vec2(0.0);
 
         if (ring > bestRing) {
@@ -131,17 +128,18 @@ void main()
     }
 
     vec2 sampleUv = uv;
-    // Mild radial pull toward centre during shrink (collapse feel without punching holes).
     if (bestShrink > 0.001) {
         vec2 dWorld = world - bestCenter;
-        float pull = bestShrink * 0.55;
+        // Only pull inside the boulder footprint.
+        float falloff = 1.0 - smoothstep(0.35, 0.55, length(dWorld) / 32.0);
+        float pull = bestShrink * 0.92 * falloff;
         vec2 sampleWorld = world - dWorld * pull;
         vec2 sampleViewUv = (sampleWorld - viewCenter) / max(viewSize, vec2(1.0)) + vec2(0.5);
         sampleUv = vec2(sampleViewUv.x, 1.0 - sampleViewUv.y);
     }
 
     if (bestRing > 0.001) {
-        float strength = mix(6.5, 9.0, step(0.001, bestShrink));
+        float strength = mix(9.0, 12.0, step(0.001, bestShrink));
         float ax = strength / 640.0;
         float ay = strength / 480.0;
         sampleUv.x += bestPush.x * bestRing * ax;
@@ -152,9 +150,9 @@ void main()
     vec4 color = texture2D(texture, sampleUv) * gl_Color;
 
     if (bestRing > 0.001 && bestFade > 0.001) {
-        float amount = clamp(bestRing * mix(0.35, 0.48, step(0.001, bestShrink)), 0.0, 0.45)
+        float amount = clamp(bestRing * mix(0.48, 0.62, step(0.001, bestShrink)), 0.0, 0.65)
                      * bestFade;
-        color.rgb = clamp(color.rgb * mix(1.0, 1.16, amount), 0.0, 1.0);
+        color.rgb = clamp(color.rgb * mix(1.0, 1.28, amount), 0.0, 1.0);
     }
 
     gl_FragColor = color;

@@ -39,9 +39,20 @@ std::vector<int> Cave::Map::preUpdateCaveEntities() {
 				|| overType == Cave::Entity::Type::MimicTurn)
 				continue;
 		}
-		// Hold host still while Viro slides onto it (cosmic mount overlay).
-		if (Cave::Entity::Viro::isMounting(caveEntities[static_cast<size_t>(index)]))
+		// Hold while mounting + while the infest overlay strip plays; then walk again.
+		if (Cave::Entity::Viro::isHoldingHost(caveEntities[static_cast<size_t>(index)])) {
+			setEntityMoving(index, false);
+			if (m_TickCounter.onTick())
+				updateEntityAnimation(index);
 			continue;
+		}
+		// Freeze when a chasing Viro is 1–2 tiles away (see viroShouldFreezePrey).
+		if (viroShouldFreezePrey(index)) {
+			setEntityMoving(index, false);
+			if (!getEntityTransitioning(index))
+				updateEntityAnimation(index);
+			continue;
+		}
 		// Compressor prey: stay put after TrapOpen clears until the suck starts.
 		{
 			const int below = getIndex(index, Cave::Entity::Direction::DOWN);
@@ -265,6 +276,11 @@ void Cave::Map::updateFallableEntities(const std::vector<int>& indicies) {
 		if (!isFallableEntity(index)) continue;
 		setEntityUpdated(index, true);
 		Cave::Entity::Type type = getEntityType(index);
+		if (Cave::Entity::Viro::isHoldingHost(caveEntities[static_cast<size_t>(index)])) {
+			setEntityMoving(index, false);
+			updateEntityAnimation(index);
+			continue;
+		}
 		if (m_chaosFreezeTicks > 0 && isChaosFreezeTarget(type)) {
 			updateEntityAnimation(index);
 			continue;
@@ -347,6 +363,18 @@ void Cave::Map::updateActiveEntity(const std::vector<int> indicies) {
 
 		setEntityUpdated(index, true);
 		Cave::Entity::Type type = getEntityType(index);
+		// Re-check after earlier entities (e.g. Viro above/left) may have just mounted
+		// or stepped to one tile away.
+		if (Cave::Entity::Viro::isHoldingHost(caveEntities[static_cast<size_t>(index)])) {
+			setEntityMoving(index, false);
+			updateEntityAnimation(index);
+			continue;
+		}
+		if (viroShouldFreezePrey(index)) {
+			setEntityMoving(index, false);
+			updateEntityAnimation(index);
+			continue;
+		}
 		if (m_chaosFreezeTicks > 0 && isChaosFreezeTarget(type)) {
 			updateEntityAnimation(index);
 			continue;
@@ -531,11 +559,14 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::ButterflyRelease] = [this](int i) { updateButterflyRelease(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Butterfly] = [this](int i) { updateButterfly(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Jelly] = [this](int i) { updateJelly(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Molder] = [this](int i) { updateMolder(i); };
+	m_entityUpdateMap[Cave::Entity::Type::SoulBullet] = [this](int i) { updateSoulBullet(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Soul] = [this](int i) { updateSoul(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Funnel] = [this](int i) { updateFunnel(i); };
 	m_entityUpdateMap[Cave::Entity::Type::FunnelCrazed] = [this](int i) { updateFunnelCrazed(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Mesmer] = [this](int i) { updateMesmer(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Zohal] = [this](int i) { updateZohal(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Sand] = [this](int i) { updateFallableEntity(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Parasite] = [this](int i) { updateParasite(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Fish] = [this](int i) { updateFish(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Coral] = [this](int i) { updateCoral(i); };
@@ -672,8 +703,15 @@ void Cave::Map::update(Camera camera) {
 			for (int index = 0; index < width * height; index++) {
 				if (Utils::cosmeticRandom(0, std::max(m_loadRate - CAVE_LOAD_THTRESHOLD, 0)) == 0) m_loaded[index] = true;
 			}
-			// Enter the Intro state once the loading has finished
+			// Enter Intro once uncover finishes — or resume at emerald checkpoint (skip door).
 			if (m_loadRate > 0) m_loadRate--;
+			else if (m_emeraldSkipIntro) {
+				m_emeraldSkipIntro = false;
+				m_cameraStartOverride = OUT_OF_BOUNDS_INDEX;
+				m_state = Cave::State::Play;
+				m_game->sendSignal(GameSignal::CaveCheckpointResume);
+				m_snapCameraToJim = true;
+			}
 			else m_state = Cave::State::Intro;
 		}
 		break;
@@ -875,6 +913,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 	m_quasarBeamWaves.clear();
 	m_sentinelWaveFx.clear();
 	m_zohalBoulderWaveFx.clear();
+	m_soulSuckWaveFx.clear();
 	m_sentinelBubbleDraws.clear();
 	m_viroInfestDraws.clear();
 	m_agentWaveCenters.clear();
@@ -886,6 +925,8 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 		using P = Cave::Entity::Puppeteer;
 		using S = Cave::Entity::Sentinel;
 		using B = Cave::Entity::Boulder;
+		using F = Cave::Entity::Funnel;
+		using Soul = Cave::Entity::Soul;
 		auto slidingCenter = [](int cell, int mapW, const Cave::Entity::Base& ent) {
 			const int ax = cell % mapW;
 			const int ay = cell / mapW;
@@ -937,8 +978,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				m_sentinelWaveFx.push_back(fx);
 			}
 			if (B::isZohalMarked(ent)) {
-				const float totalFrames = static_cast<float>(
-					B::WAVE_TICKS * B::FRAMES_PER_TICK);
+				const float totalFrames = static_cast<float>(B::WAVE_FRAMES);
 				auto waveAge = [&](int startFrame) {
 					if (startFrame < 0 || totalFrames <= 0.f) return 0.f;
 					return static_cast<float>(
@@ -996,6 +1036,111 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 						fx.mode = 1;
 						m_zohalBoulderWaveFx.push_back(fx);
 					}
+				}
+			}
+			// Molder Soul→SoulBullet convert ripple (same shader / duration as Funnel).
+			if (ent.getType() == Cave::Entity::Type::SoulBullet) {
+				using SB = Cave::Entity::SoulBullet;
+				if (SB::mode(ent) == SB::MODE_CONVERT && SB::hasWave(ent)) {
+					const int start = SB::waveStart(ent);
+					const float total = static_cast<float>(SB::WAVE_FRAMES);
+					float age = 0.f;
+					if (start >= 0 && total > 0.f) {
+						age = static_cast<float>(
+							static_cast<int>(globalCounter) - start) / total;
+					}
+					if (age >= 0.f && age < 1.f) {
+						SoulSuckWaveFx fx;
+						fx.origin = slidingCenter(i, width, ent);
+						fx.age = std::clamp(age, 0.f, 1.f);
+						fx.mode = 0;
+						m_soulSuckWaveFx.push_back(fx);
+					}
+				}
+			}
+			// Funnel soul-suck ripple (~0.2s): starts a little before absorb and
+			// ends when the Soul finishes sliding under the Funnel.
+			if (ent.getType() == Cave::Entity::Type::Funnel && F::hasSoulWave(ent)) {
+				const int start = F::soulWaveStart(ent);
+				const float total = static_cast<float>(F::SOUL_WAVE_FRAMES);
+				float age = 0.f;
+				if (start >= 0 && total > 0.f) {
+					age = static_cast<float>(
+						static_cast<int>(globalCounter) - start) / total;
+				}
+				if (age >= 1.f) {
+					F::clearSoulWave(ent);
+				}
+				else if (age >= 0.f) {
+					sf::Vector2f origin = slidingCenter(i, width, ent);
+					const bool absorbingSoul = F::mode(ent) == F::MODE_ABSORB
+						&& ent.isIntoTransition()
+						&& Soul::isSoulTexture(ent.getPreviousTextureIndex());
+					if (!absorbingSoul) {
+						// Pre-absorb: ride the incoming Soul that is targeting us.
+						int bestSoul = OUT_OF_BOUNDS_INDEX;
+						int bestDist = 0x7fffffff;
+						const int fxx = i % width;
+						const int fyy = i / width;
+						for (int dy = -F::SUCK_RADIUS; dy <= F::SUCK_RADIUS; ++dy) {
+							for (int dx = -F::SUCK_RADIUS; dx <= F::SUCK_RADIUS; ++dx) {
+								if (dx == 0 && dy == 0) continue;
+								const int x = fxx + dx;
+								const int y = fyy + dy;
+								if (x < 0 || y < 0 || x >= width || y >= height) continue;
+								const int soulCell = y * width + x;
+								if (getEntityType(soulCell) != Cave::Entity::Type::Soul)
+									continue;
+								const Cave::Entity::Base& soul =
+									caveEntities[static_cast<size_t>(soulCell)];
+								if (Soul::isForming(soul)) continue;
+								int nearestFunnel = OUT_OF_BOUNDS_INDEX;
+								int nearestDist = 0x7fffffff;
+								const int sx = soulCell % width;
+								const int sy = soulCell / width;
+								for (int sdy = -F::SUCK_RADIUS; sdy <= F::SUCK_RADIUS; ++sdy) {
+									for (int sdx = -F::SUCK_RADIUS; sdx <= F::SUCK_RADIUS; ++sdx) {
+										if (sdx == 0 && sdy == 0) continue;
+										const int tx = sx + sdx;
+										const int ty = sy + sdy;
+										if (tx < 0 || ty < 0 || tx >= width || ty >= height)
+											continue;
+										const int cell = ty * width + tx;
+										if (getEntityType(cell) != Cave::Entity::Type::Funnel)
+											continue;
+										const int m = F::mode(
+											caveEntities[static_cast<size_t>(cell)]);
+										if (m == F::MODE_ABSORB || m == F::MODE_BECOME_CRAZED)
+											continue;
+										const int adx = sdx < 0 ? -sdx : sdx;
+										const int ady = sdy < 0 ? -sdy : sdy;
+										const int dist = adx > ady ? adx : ady;
+										if (dist < nearestDist) {
+											nearestDist = dist;
+											nearestFunnel = cell;
+										}
+									}
+								}
+								if (nearestFunnel != i) continue;
+								const int adx = dx < 0 ? -dx : dx;
+								const int ady = dy < 0 ? -dy : dy;
+								const int dist = adx > ady ? adx : ady;
+								if (dist < bestDist) {
+									bestDist = dist;
+									bestSoul = soulCell;
+								}
+							}
+						}
+						if (inBounds(bestSoul)) {
+							origin = slidingCenter(bestSoul, width,
+								caveEntities[static_cast<size_t>(bestSoul)]);
+						}
+					}
+					SoulSuckWaveFx fx;
+					fx.origin = origin;
+					fx.age = std::clamp(age, 0.f, 1.f);
+					fx.mode = 0;
+					m_soulSuckWaveFx.push_back(fx);
 				}
 			}
 			if (S::hasBubble(ent)) {
@@ -1061,8 +1206,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 		// Finish shrink waves after the boulder was removed mid-effect.
 		{
 			using B = Cave::Entity::Boulder;
-			const float totalFrames = static_cast<float>(
-				B::WAVE_TICKS * B::FRAMES_PER_TICK);
+			const float totalFrames = static_cast<float>(B::WAVE_FRAMES);
 			std::vector<ZohalOrphanWave> keep;
 			keep.reserve(m_zohalOrphanWaves.size());
 			for (const ZohalOrphanWave& orphan : m_zohalOrphanWaves) {
@@ -1539,8 +1683,11 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 						}
 					}
 				}
-				// Paragon: hyper-neon elixir waves (frame=2 → R+B mask in elixir_wave.frag).
-				if (cell.getType() == Cave::Entity::Type::Paragon && !wet) {
+				// Paragon / Zohal-laid boulder: hyper-neon elixir waves
+				// (frame=2 → R+B mask in elixir_wave.frag).
+				if (!wet
+					&& (cell.getType() == Cave::Entity::Type::Paragon
+						|| Cave::Entity::Boulder::isZohalMarked(cell))) {
 					auto pushParagon = [&](float cx, float cy) {
 						WaterDraw d;
 						d.x = cx;
@@ -2359,8 +2506,8 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 		catch (...) {
 		}
 	}
-	// Impact frost (frames 0–1), then fallables/monsters redrawn on top of frost
-	// (still under elixir surface) so they slide without punching holes.
+	// Impact frost (frames 0–1), then fallables / freeze occupants (monsters +
+	// freeze-immune passers like Soul) redrawn on top so frost stays underlaid.
 	if (!m_impactFreezeZoneDraws.empty()) {
 		try {
 			const sf::Texture& freezeTex =

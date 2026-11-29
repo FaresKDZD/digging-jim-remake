@@ -1260,6 +1260,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::GallopEggPop:
 	case T::TrapFilling:
 	case T::TrapOpen:
+	case T::Sand:
 		return true;
 	default:
 		return false;

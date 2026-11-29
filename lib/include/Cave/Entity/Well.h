@@ -11,7 +11,8 @@ namespace Cave::Entity {
      * @brief Animated well that summons monsters from inside its tile.
      * Spawned monsters are underlaid under the well and slide out into a
      * cardinal empty neighbour. Stable ground (nothing slips off).
-     * Destroyed by explosions. Spawn type and rate are packed into targetIndex.
+     * Destroyed by explosions. Spawn type and rate are packed into targetIndex;
+     * cap (max alive from this well) lives in extra.
      */
     class Well : public Base {
     public:
@@ -19,10 +20,14 @@ namespace Cave::Entity {
         static constexpr int FRAME_COUNT = 8;
         static constexpr int RATE_MAX_HUNDREDTHS = 500;
         static constexpr int RATE_TICK_THRESHOLD = 800;
+        static constexpr int CAP_MIN = 1;
+        static constexpr int CAP_MAX = 9999;
+        static constexpr int CAP_DEFAULT = 9999;
 
         Well()
             : Base(Type::Well, Animation{ getFrames(), Utils::randomInteger(0, FRAME_COUNT - 1) }) {
             targetIndex = pack(Type::Protozo, 1.f);
+            extra = CAP_DEFAULT;
         }
 
         static int pack(Type monster, float ratePerSec) {
@@ -43,6 +48,18 @@ namespace Cave::Entity {
 
         static float unpackRate(int packed) {
             return unpackRateHundredths(packed) / 100.f;
+        }
+
+        static int clampCap(int cap) {
+            return std::clamp(cap, CAP_MIN, CAP_MAX);
+        }
+
+        static int getCap(const Base& ent) {
+            return ent.extra > 0 ? clampCap(ent.extra) : CAP_DEFAULT;
+        }
+
+        static void setCap(Base& ent, int cap) {
+            ent.extra = clampCap(cap);
         }
 
         static bool isSummonable(Type t) {
@@ -118,6 +135,7 @@ namespace Cave::Entity {
             case Type::Funnel:
             case Type::Mesmer:
             case Type::Zohal:
+            case Type::Molder:
                 return true;
             default:
                 return false;
@@ -201,6 +219,7 @@ namespace Cave::Entity {
             { "Funnel", Type::Funnel },
             { "Mesmer", Type::Mesmer },
             { "Zohal", Type::Zohal },
+            { "Molder", Type::Molder },
         };
 
     private:

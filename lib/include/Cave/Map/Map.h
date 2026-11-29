@@ -234,7 +234,7 @@ namespace Cave {
          *
          * Ensures that the camera reset logic only triggers once.
          * After a death cover animation, this is true so the camera teleports
-         * near the start door before the respawn load animation, same as a fresh cave.
+         * near the start door (or emerald checkpoint) before the respawn load animation.
          *
          * @return true if the camera should be reset on this call, false otherwise.
          */
@@ -248,6 +248,12 @@ namespace Cave {
          * @return true if the map requires a reset, false otherwise.
          */
         bool requiresReset();
+
+        /// @brief True if a latest-emerald checkpoint is armed for death respawns.
+        bool hasEmeraldCheckpoint() const { return m_emeraldCheckpoint.active; }
+        /// @brief After Fail→End cover + life cost: restore checkpoint map under Load uncover.
+        /// Keeps the checkpoint armed (latest emerald). Returns false if none armed.
+        bool applyEmeraldCheckpointReload();
 
         /**
          * @brief Manually marks the map for a reset on the next update.
@@ -387,15 +393,21 @@ namespace Cave {
         bool hasSentinelWaveFx() const { return !m_sentinelWaveFx.empty(); }
         const std::vector<SentinelWaveFx>& sentinelWaveFx() const { return m_sentinelWaveFx; }
 
-        /// @brief Zohal boulder wave FX (origin + 0..1 age + mode: 0=release, 1=shrink).
+        /// @brief Center-tile wave FX (origin + 0..1 age + mode: 0=expand, 1=shrink).
+        /// Used for Zohal-laid boulders and Funnel soul-absorb.
         struct ZohalBoulderWaveFx {
             sf::Vector2f origin{ 0.f, 0.f };
             float age = 0.f;
             int mode = 0;
         };
+        using SoulSuckWaveFx = ZohalBoulderWaveFx;
         bool hasZohalBoulderWaveFx() const { return !m_zohalBoulderWaveFx.empty(); }
         const std::vector<ZohalBoulderWaveFx>& zohalBoulderWaveFx() const {
             return m_zohalBoulderWaveFx;
+        }
+        bool hasSoulSuckWaveFx() const { return !m_soulSuckWaveFx.empty(); }
+        const std::vector<SoulSuckWaveFx>& soulSuckWaveFx() const {
+            return m_soulSuckWaveFx;
         }
 
         /// @brief One inventory stack: placeable type, or TrapFull + contained monster/look.
@@ -935,11 +947,9 @@ namespace Cave {
         void grantLapis(const int& jimIndex);
         /// @brief Collect Spinel / Hourglass / Emerald at cell (sound + effect).
         void collectBonusGem(Cave::Entity::Type type, const int& cell);
-        /// @brief Snapshot cave/player progress for emerald soft-respawn.
+        /// @brief Snapshot cave/player progress for emerald checkpoint respawn.
         void saveEmeraldCheckpoint(const int& cell);
-        /// @brief Soft-respawn from the last emerald if available. Returns true if restored.
-        bool tryEmeraldCheckpointRespawn();
-        /// @brief Fail the cave, or soft-respawn from emerald if one is armed.
+        /// @brief Fail the cave (checkpoint respawn happens after the load animation).
         void notifyPlayerKilled();
         bool tryJimShootFireball(const int& index, const Cave::Entity::Direction& direction);
 
@@ -1402,6 +1412,8 @@ namespace Cave {
         void updateButterflyRelease(const int& index);
         void updateButterfly(const int& index);
         void updateJelly(const int& index);
+        void updateMolder(const int& index);
+        void updateSoulBullet(const int& index);
         void updateZohal(const int& index);
         /// @brief Nearest path-reachable empty perch above Jim (same column).
         int pickZohalAboveJimGoal(const int& from);
@@ -1459,6 +1471,8 @@ namespace Cave {
         bool tryViroChaseStep(const int& index, Cave::Entity::Direction dir, int host);
         void transferViroOver(const int& from, const int& to);
         bool viroCanDetectPrey(const int& index, const int& prey);
+        /// @brief True when a chasing Viro is 1–2 tiles from this infectable host (freeze prey).
+        bool viroShouldFreezePrey(const int& host) const;
         bool isViroInfectable(Cave::Entity::Type type) const;
         int nearestViroPrey(const int& from) const;
         void createViroBurst(const int& index);
@@ -1473,6 +1487,8 @@ namespace Cave {
         void wanderTowardRandomWaterEmpty(const int& index, int holdTicks);
         /// @brief Path through water cells only (goal may be Jim on water).
         Cave::Entity::Direction findPathThroughWater(const int& index, const int& goal, bool allowOccupiedPlan);
+        /// @brief Soul attract path: only Space / Water tiles (no solids / dirt / monsters).
+        Cave::Entity::Direction findPathThroughSpaceOrWater(const int& index, const int& goal);
         bool sameWaterBody(const int& a, const int& b) const;
         void updateParasite(const int& index);
         void updateParasiteChaseHalfTick();
@@ -2624,7 +2640,7 @@ namespace Cave {
         std::vector<InventorySlot> m_inventoryOrder;
         int m_inventorySelected = 0;
 
-        /// @brief Emerald soft-respawn snapshot (last collected overwrites; one-shot).
+        /// @brief Emerald checkpoint snapshot (last collected overwrites; reused until a newer one).
         struct EmeraldCheckpoint {
             bool active = false;
             int respawnIndex = OUT_OF_BOUNDS_INDEX;
@@ -2663,6 +2679,10 @@ namespace Cave {
             Cave::Entity::Facing jimFacing = Cave::Entity::Facing::RIGHT;
         };
         EmeraldCheckpoint m_emeraldCheckpoint;
+        /// @brief After emerald reload uncover, skip start-door Intro and resume Play.
+        bool m_emeraldSkipIntro = false;
+        /// @brief Camera pan origin override (checkpoint cell) for emerald reload.
+        int m_cameraStartOverride = OUT_OF_BOUNDS_INDEX;
         /// @brief Nested explosion depth — player death is notified only when it returns to 0.
         int m_explosionDepth = 0;
         bool m_playerKillPending = false;
@@ -2832,6 +2852,8 @@ namespace Cave {
         std::vector<SentinelWaveFx> m_sentinelWaveFx;
         /// @brief Zohal-laid boulder release / shrink waves (centre + age + mode).
         std::vector<ZohalBoulderWaveFx> m_zohalBoulderWaveFx;
+        /// @brief Soul slide-into-Funnel waves (centre tracks the sucked Soul sprite).
+        std::vector<SoulSuckWaveFx> m_soulSuckWaveFx;
         /// @brief Shrink waves that outlive the boulder after mid-effect removal.
         struct ZohalOrphanWave {
             sf::Vector2f origin{ 0.f, 0.f };

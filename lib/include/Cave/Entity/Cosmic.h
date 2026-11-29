@@ -256,6 +256,7 @@ namespace Cave::Entity {
             { "Funnel", Type::Funnel },
             { "Mesmer", Type::Mesmer },
             { "Zohal", Type::Zohal },
+            { "Molder", Type::Molder },
         };
 
         static constexpr int VITUS_OPTION_COUNT =

@@ -276,6 +276,11 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		|| getEntityType(ahead) == Cave::Entity::Type::Elixir;
 	auto playLandSound = [&](bool diamond) {
 		if (quietElixirLand) return;
+		// Zohal-laid rocks use the teleport (Haze) sting instead of the land thud.
+		if (zohalLaidLanding) {
+			m_game->soundManager.play(Sound::Effect::Haze);
+			return;
+		}
 		m_game->soundManager.play(diamond
 			? Sound::Effect::DiamondLand
 			: Sound::Effect::Land);

@@ -3419,6 +3419,94 @@ void Cave::Map::updateJelly(const int& index) {
 	wanderTowardRandomEmpty(index, Cave::Entity::Jelly::HOLD_TICKS);
 }
 
+void Cave::Map::updateMolder(const int& index) {
+	using M = Cave::Entity::Molder;
+	using SB = Cave::Entity::SoulBullet;
+	using S = Cave::Entity::Soul;
+	if (getEntityType(index) != Cave::Entity::Type::Molder) return;
+	if (handleEnemyBasicUpdate(index)) return;
+
+	// Convert an adjacent mature Soul into a SoulBullet (with Funnel suck ripple).
+	for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+		const int soul = getIndex(index, step);
+		if (!inBounds(soul)) continue;
+		if (getEntityType(soul) != Cave::Entity::Type::Soul) continue;
+		if (!S::isMature(caveEntities[static_cast<size_t>(soul)])) continue;
+		if (getEntityTransitioning(soul)) continue;
+
+		// Birth-cell Souls replace surface elixir in place (no cover flag). Converting
+		// them would erase the strip — re-cover under the bullet so it stays / restores.
+		const bool onBirth = S::isOnBirthCell(caveEntities[static_cast<size_t>(soul)], soul);
+
+		setEntity(soul, Cave::Entity::SoulBullet());
+		Cave::Entity::Base& bullet = caveEntities[static_cast<size_t>(soul)];
+		SB::setMode(bullet, SB::MODE_CONVERT);
+		SB::setWaveStart(bullet, static_cast<int>(globalCounter));
+		setEntityMoving(soul, false);
+
+		if (onBirth) {
+			if (static_cast<int>(m_coveredGate.size()) != width * height)
+				m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
+			if (static_cast<int>(m_elixirSurfaceUnder.size()) != width * height)
+				m_elixirSurfaceUnder.assign(static_cast<size_t>(width * height), 0);
+			m_coveredGate[static_cast<size_t>(soul)] = Cave::Entity::Elixir();
+			m_coveredGate[static_cast<size_t>(soul)].clearTransition();
+			m_elixirSurfaceUnder[static_cast<size_t>(soul)] = 1;
+		}
+		break;
+	}
+
+	wanderTowardRandomEmpty(index, M::HOLD_TICKS);
+}
+
+void Cave::Map::updateSoulBullet(const int& index) {
+	using SB = Cave::Entity::SoulBullet;
+	if (getEntityType(index) != Cave::Entity::Type::SoulBullet) return;
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	if (SB::mode(ent) == SB::MODE_CONVERT) {
+		setEntityMoving(index, false);
+		if (!SB::hasWave(ent)) {
+			SB::setMode(ent, SB::MODE_CHASE);
+		}
+		else {
+			const int age = static_cast<int>(globalCounter) - SB::waveStart(ent);
+			if (age >= SB::WAVE_FRAMES) {
+				SB::clearWave(ent);
+				SB::setMode(ent, SB::MODE_CHASE);
+			}
+		}
+		return;
+	}
+
+	if (getEntityTransitioning(index)) return;
+
+	const int prey = nearestJimIndex(index);
+	if (prey == OUT_OF_BOUNDS_INDEX) {
+		setEntityMoving(index, false);
+		return;
+	}
+
+	const Cave::Entity::Direction dir = findPathToJim(index);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION) {
+		tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir);
+		return;
+	}
+
+	const int ex = index % width;
+	const int ey = index / width;
+	const int jx = prey % width;
+	const int jy = prey / width;
+	if (ex > jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::LEFT)) return;
+	if (ex < jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::RIGHT)) return;
+	if (ey > jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::UP)) return;
+	if (ey < jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::DOWN)) return;
+	setEntityMoving(index, false);
+}
+
 int Cave::Map::pickZohalAboveJimGoal(const int& from) {
 	using Z = Cave::Entity::Zohal;
 	const int jim = nearestJimIndex(from);
@@ -3751,6 +3839,7 @@ void Cave::Map::funnelBecomeCrazed(const int& index) {
 	F::setMode(ent, F::MODE_BECOME_CRAZED);
 	ent.targetIndex = OUT_OF_BOUNDS_INDEX;
 	ent.extra = 0;
+	F::clearSoulWave(ent);
 	setEntityAnimation(index, F::becomeCrazedAnimation());
 	setEntityMoving(index, false);
 }
@@ -3795,11 +3884,17 @@ bool Cave::Map::funnelTrySuckSoul(const int& index) {
 
 	if (F::mode(funnel) == F::MODE_ABSORB) {
 		if (getEntityTransitioning(index)) {
+			// Keep the suck wave synced so age hits 1 when the into-slide ends.
+			const int disp = funnel.getTransitionDisplacement();
+			const int remaining = std::max(1, (32 - disp + 3) / 4);
+			F::setSoulWaveStart(funnel,
+				static_cast<int>(globalCounter) + remaining - F::SOUL_WAVE_FRAMES);
 			setEntityMoving(index, false);
 			return true;
 		}
 		F::setMode(funnel, F::MODE_WANDER);
 		funnel.targetIndex = OUT_OF_BOUNDS_INDEX;
+		F::clearSoulWave(funnel);
 		const int souls = F::soulsCollected(funnel) + 1;
 		F::setSoulsCollected(funnel, souls);
 		if (souls >= F::SOULS_TO_CRAZE) {
@@ -3846,6 +3941,9 @@ bool Cave::Map::funnelTrySuckSoul(const int& index) {
 	funnel.applyIntoTransition(dir, soulAnim);
 	F::setMode(funnel, F::MODE_ABSORB);
 	funnel.targetIndex = best;
+	// End the 0.2s ripple when the into-slide finishes (~SOUL_SLIDE_FRAMES).
+	F::setSoulWaveStart(funnel,
+		static_cast<int>(globalCounter) + F::SOUL_SLIDE_FRAMES - F::SOUL_WAVE_FRAMES);
 	setEntityMoving(index, false);
 	return true;
 }
@@ -3922,6 +4020,8 @@ bool Cave::Map::funnelTryWanderStep(const int& index, const Cave::Entity::Direct
 		funnel.applyIntoTransition(dir, soulAnim);
 		F::setMode(funnel, F::MODE_ABSORB);
 		funnel.targetIndex = OUT_OF_BOUNDS_INDEX;
+		F::setSoulWaveStart(funnel,
+			static_cast<int>(globalCounter) + F::SOUL_SLIDE_FRAMES - F::SOUL_WAVE_FRAMES);
 		setEntityMoving(dest, false);
 		return true;
 	}
@@ -4042,6 +4142,72 @@ void Cave::Map::updateFunnel(const int& index) {
 
 	if (funnelTrySuckSoul(index)) return;
 	if (getEntityType(index) != Cave::Entity::Type::Funnel) return;
+
+	// Arm the suck ripple a little before absorb so it lasts ~0.2s and ends on suck.
+	{
+		Cave::Entity::Base& funnel = caveEntities[static_cast<size_t>(index)];
+		int bestSoul = OUT_OF_BOUNDS_INDEX;
+		int bestDist = 0x7fffffff;
+		const int fx = index % width;
+		const int fy = index / width;
+		for (int dy = -F::SUCK_RADIUS; dy <= F::SUCK_RADIUS; ++dy) {
+			for (int dx = -F::SUCK_RADIUS; dx <= F::SUCK_RADIUS; ++dx) {
+				if (dx == 0 && dy == 0) continue;
+				const int x = fx + dx;
+				const int y = fy + dy;
+				if (x < 0 || y < 0 || x >= width || y >= height) continue;
+				const int soulCell = y * width + x;
+				if (getEntityType(soulCell) != Cave::Entity::Type::Soul) continue;
+				const Cave::Entity::Base& soul = caveEntities[static_cast<size_t>(soulCell)];
+				if (Cave::Entity::Soul::isForming(soul)) continue;
+
+				int nearestFunnel = OUT_OF_BOUNDS_INDEX;
+				int nearestDist = 0x7fffffff;
+				const int sx = soulCell % width;
+				const int sy = soulCell / width;
+				for (int sdy = -F::SUCK_RADIUS; sdy <= F::SUCK_RADIUS; ++sdy) {
+					for (int sdx = -F::SUCK_RADIUS; sdx <= F::SUCK_RADIUS; ++sdx) {
+						if (sdx == 0 && sdy == 0) continue;
+						const int tx = sx + sdx;
+						const int ty = sy + sdy;
+						if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
+						const int cell = ty * width + tx;
+						if (getEntityType(cell) != Cave::Entity::Type::Funnel) continue;
+						const int m = F::mode(caveEntities[static_cast<size_t>(cell)]);
+						if (m == F::MODE_ABSORB || m == F::MODE_BECOME_CRAZED)
+							continue;
+						const int adx = sdx < 0 ? -sdx : sdx;
+						const int ady = sdy < 0 ? -sdy : sdy;
+						const int dist = adx > ady ? adx : ady;
+						if (dist < nearestDist) {
+							nearestDist = dist;
+							nearestFunnel = cell;
+						}
+					}
+				}
+				if (nearestFunnel != index) continue;
+				const int adx = dx < 0 ? -dx : dx;
+				const int ady = dy < 0 ? -dy : dy;
+				const int dist = adx > ady ? adx : ady;
+				if (dist < bestDist) {
+					bestDist = dist;
+					bestSoul = soulCell;
+				}
+			}
+		}
+		if (inBounds(bestSoul) && bestDist <= F::SOUL_WAVE_ARM_DIST) {
+			if (!F::hasSoulWave(funnel))
+				F::setSoulWaveStart(funnel, static_cast<int>(globalCounter));
+		}
+		else if (F::hasSoulWave(funnel)) {
+			const float age = static_cast<float>(
+				static_cast<int>(globalCounter) - F::soulWaveStart(funnel))
+				/ static_cast<float>(F::SOUL_WAVE_FRAMES);
+			if (age >= 1.f)
+				F::clearSoulWave(funnel);
+		}
+	}
+
 	// Hold still while a Soul in range is pathing in to be absorbed.
 	if (funnelHasIncomingSoul(index)) {
 		setEntityMoving(index, false);
@@ -4121,6 +4287,7 @@ void Cave::Map::updateSoul(const int& index) {
 		if (getEntityTransitioning(index)) return;
 		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
 			caveEntities[static_cast<size_t>(index)].spawnCredit = S::MODE_IDLE;
+			caveEntities[static_cast<size_t>(index)].dutyTicks = 0;
 			setEntityAnimation(index, S::idleAnimation());
 		}
 		else {
@@ -4128,6 +4295,10 @@ void Cave::Map::updateSoul(const int& index) {
 			return;
 		}
 	}
+
+	// Age since fully formed (Molder waits MATURE_TICKS before converting).
+	if (caveEntities[static_cast<size_t>(index)].dutyTicks < S::MATURE_TICKS)
+		++caveEntities[static_cast<size_t>(index)].dutyTicks;
 
 	// Soft hazards only — never explode Jim / Jimlins on contact.
 	if (isAdjacentTo(index, Cave::Entity::Type::Landmine)
@@ -4142,48 +4313,54 @@ void Cave::Map::updateSoul(const int& index) {
 	const int birth = caveEntities[static_cast<size_t>(index)].homeIndex;
 	const int from = index;
 
-	// Pathfind toward the nearest non-crazed Funnel in an 11x11 (Chebyshev r=5).
-	int funnelGoal = OUT_OF_BOUNDS_INDEX;
+	// Pathfind toward the nearest Funnel or Molder in an 11x11 that is reachable
+	// through Space/Water only (not dirt / walls / other solids).
+	int attractGoal = OUT_OF_BOUNDS_INDEX;
+	Cave::Entity::Direction attractStep = Cave::Entity::Direction::NO_DIRECTION;
 	{
 		using F = Cave::Entity::Funnel;
+		using M = Cave::Entity::Molder;
 		const int sx = index % width;
 		const int sy = index / width;
+		const int radius = M::ATTRACT_RADIUS;
 		int bestDist = 0x7fffffff;
-		for (int dy = -F::SUCK_RADIUS; dy <= F::SUCK_RADIUS; ++dy) {
-			for (int dx = -F::SUCK_RADIUS; dx <= F::SUCK_RADIUS; ++dx) {
+		for (int dy = -radius; dy <= radius; ++dy) {
+			for (int dx = -radius; dx <= radius; ++dx) {
 				if (dx == 0 && dy == 0) continue;
 				const int x = sx + dx;
 				const int y = sy + dy;
 				if (x < 0 || y < 0 || x >= width || y >= height) continue;
 				const int cell = y * width + x;
-				if (getEntityType(cell) != Cave::Entity::Type::Funnel) continue;
-				{
-					const int m = Cave::Entity::Funnel::mode(
-						caveEntities[static_cast<size_t>(cell)]);
-					if (m == Cave::Entity::Funnel::MODE_ABSORB
-						|| m == Cave::Entity::Funnel::MODE_BECOME_CRAZED)
+				const Cave::Entity::Type t = getEntityType(cell);
+				if (t == Cave::Entity::Type::Funnel) {
+					const int m = F::mode(caveEntities[static_cast<size_t>(cell)]);
+					if (m == F::MODE_ABSORB || m == F::MODE_BECOME_CRAZED)
 						continue;
 				}
+				else if (t != Cave::Entity::Type::Molder) {
+					continue;
+				}
+				const Cave::Entity::Direction step = findPathThroughSpaceOrWater(index, cell);
+				if (step == Cave::Entity::Direction::NO_DIRECTION)
+					continue;
 				const int adx = dx < 0 ? -dx : dx;
 				const int ady = dy < 0 ? -dy : dy;
 				const int dist = adx > ady ? adx : ady;
 				if (dist < bestDist) {
 					bestDist = dist;
-					funnelGoal = cell;
+					attractGoal = cell;
+					attractStep = step;
 				}
 			}
 		}
 	}
 
-	if (inBounds(funnelGoal)) {
-		const Cave::Entity::Direction step = findPathThroughEmpty(index, funnelGoal, false);
-		if (step != Cave::Entity::Direction::NO_DIRECTION)
-			tryMoveEnemy(index, Cave::Entity::Trait::Empty, step);
-		else
-			setEntityMoving(index, false);
+	if (inBounds(attractGoal)
+		&& attractStep != Cave::Entity::Direction::NO_DIRECTION) {
+		tryMoveEnemy(index, Cave::Entity::Trait::Empty, attractStep);
 	}
 	else {
-		// Stuck on the birth cell with no Empty exit: keep waiting — do not clear elixir.
+		// No accessible attractor — wander Empty (or wait on birth cell).
 		wanderTowardRandomEmpty(index, S::HOLD_TICKS);
 	}
 
@@ -4316,6 +4493,53 @@ int Cave::Map::pickRandomWaterEmpty(const int& self) const {
 	if (m_emptyPathHits.empty()) return OUT_OF_BOUNDS_INDEX;
 	return m_emptyPathHits[static_cast<size_t>(
 		Utils::randomInteger(0, static_cast<int>(m_emptyPathHits.size()) - 1))];
+}
+
+Cave::Entity::Direction Cave::Map::findPathThroughSpaceOrWater(const int& index, const int& goal) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (index < 0 || index >= cellCount || goal < 0 || goal >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == goal)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	auto canPlanThrough = [this, goal](int cell) {
+		if (cell == goal) return true;
+		const Cave::Entity::Type t = getEntityType(cell);
+		return t == Cave::Entity::Type::Space || t == Cave::Entity::Type::Water;
+	};
+
+	if (canPlanThrough(goal)) {
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			if (getIndex(index, step) == goal)
+				return step;
+		}
+	}
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, step);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? step
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (next == goal)
+				return first;
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
 }
 
 Cave::Entity::Direction Cave::Map::findPathThroughWater(const int& index, const int& goal, bool allowOccupiedPlan) {
@@ -4929,6 +5153,8 @@ bool Cave::Map::isViroInfectable(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::ChargerBody:
 	case Cave::Entity::Type::CoralBud:
 	case Cave::Entity::Type::HiveTurn:
+	case Cave::Entity::Type::FunnelCrazed:
+	case Cave::Entity::Type::SoulBullet:
 		return false;
 	default:
 		return true;
@@ -4978,6 +5204,49 @@ bool Cave::Map::viroCanDetectPrey(const int& index, const int& prey) {
 		!= Cave::Entity::Direction::NO_DIRECTION;
 }
 
+bool Cave::Map::viroShouldFreezePrey(const int& host) const {
+	using V = Cave::Entity::Viro;
+	if (!inBounds(host)) return false;
+	const Cave::Entity::Type hostType = getEntityType(host);
+	// Compressor never walks — skip the chase freeze (still infectable).
+	if (hostType == Cave::Entity::Type::Compressor) return false;
+	if (!isViroInfectable(hostType)) return false;
+	if (V::isBusy(caveEntities[static_cast<size_t>(host)])) return false;
+
+	const int hx = host % width;
+	const int hy = host / width;
+	// Chebyshev ring 1–2 (5×5 around host, excluding itself).
+	for (int dy = -2; dy <= 2; ++dy) {
+		for (int dx = -2; dx <= 2; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int adx = dx < 0 ? -dx : dx;
+			const int ady = dy < 0 ? -dy : dy;
+			const int cheb = adx > ady ? adx : ady;
+			if (cheb < 1 || cheb > 2) continue;
+			const int x = hx + dx;
+			const int y = hy + dy;
+			if (x < 0 || x >= width || y < 0 || y >= height) continue;
+			const int n = y * width + x;
+			const Cave::Entity::Base& nb = caveEntities[static_cast<size_t>(n)];
+			if (nb.getType() == Cave::Entity::Type::Viro) {
+				if (V::mode(nb) == V::MODE_CHASE
+					|| const_cast<Cave::Map*>(this)->viroCanDetectPrey(n, host))
+					return true;
+			}
+			// Leave-ghost sliding toward the host counts as closing in.
+			if (nb.isAwayTransition()) {
+				const int prev = nb.getPreviousTextureIndex();
+				if (prev >= V::FRAME_BASE && prev < V::FRAME_BASE + V::FRAME_COUNT) {
+					const int dest = getIndex(n, nb.getTransitionDirection());
+					if (dest == host || (inBounds(dest) && isAdjacentCell(dest, host)))
+						return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
 void Cave::Map::transferViroOver(const int& from, const int& to) {
 	ensureCosmicUnder();
 	if (!inBounds(from) || !inBounds(to) || from == to) return;
@@ -4998,9 +5267,25 @@ bool Cave::Map::tryViroMount(const int& index, const int& host) {
 	using V = Cave::Entity::Viro;
 	if (!inBounds(index) || !inBounds(host)) return false;
 	if (getEntityType(index) != Cave::Entity::Type::Viro) return false;
-	if (!isViroInfectable(getEntityType(host))) return false;
-	if (getEntityTransitioning(index) || getEntityTransitioning(host)) return false;
+	const Cave::Entity::Type hostType = getEntityType(host);
+	if (!isViroInfectable(hostType)) return false;
+	if (getEntityTransitioning(index)) return false;
 	if (V::isBusy(caveEntities[static_cast<size_t>(host)])) return false;
+
+	const bool compressorHost = hostType == Cave::Entity::Type::Compressor;
+	// Walkers must be settled first. Compressor stays put and must keep its own
+	// suck/spit into-transitions — never hijack those with a mount into.
+	if (!compressorHost) {
+		if (getEntityTransitioning(host)) return false;
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int n = getIndex(host, step);
+			if (!inBounds(n)) continue;
+			const Cave::Entity::Base& ghost = caveEntities[static_cast<size_t>(n)];
+			if (!ghost.isAwayTransition()) continue;
+			if (getIndex(n, ghost.getTransitionDirection()) == host)
+				return false;
+		}
+	}
 
 	Cave::Entity::Direction dir = Cave::Entity::Direction::NO_DIRECTION;
 	for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
@@ -5011,30 +5296,43 @@ bool Cave::Map::tryViroMount(const int& index, const int& host) {
 	}
 	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
 
-	// Overlay slide on cosmic — host stays settled (no into-transition). Applying
-	// into on the host made Predators (and others) look like they were sliding.
-	ensureCosmicUnder();
-	if (host >= static_cast<int>(m_cosmicOver.size())) return false;
-	const Cave::Entity::Type overType = m_cosmicOver[static_cast<size_t>(host)].getType();
-	if (overType != Cave::Entity::Type::NoType && overType != Cave::Entity::Type::Viro)
-		return false;
-
 	Cave::Entity::Animation viroAnim = caveEntities[static_cast<size_t>(index)].getAnimation();
 	const int holdFrame = viroAnim.currentFrame;
 	setEntity(index, Cave::Entity::Space());
+	caveEntities[static_cast<size_t>(index)].applyAwayTransition(dir, viroAnim, V::SLIDE_INC);
 
-	Cave::Entity::Base rider = Cave::Entity::Viro();
-	rider.setAnimation(viroAnim);
-	rider.setAnimationFrame(holdFrame);
-	Cave::Entity::Animation noPrev;
-	noPrev.frames.push_back(Cave::Entity::NO_TEXTURE_INDEX);
-	m_cosmicOver[static_cast<size_t>(host)] = std::move(rider);
-	m_cosmicOver[static_cast<size_t>(host)].applyIntoTransition(dir, noPrev, V::SLIDE_INC);
+	if (compressorHost) {
+		// Cosmic Viro slides on top; compressor AI/transitions stay untouched.
+		ensureCosmicUnder();
+		if (host >= static_cast<int>(m_cosmicOver.size())) return false;
+		const Cave::Entity::Type overType = m_cosmicOver[static_cast<size_t>(host)].getType();
+		if (overType != Cave::Entity::Type::NoType && overType != Cave::Entity::Type::Viro)
+			return false;
+		Cave::Entity::Base rider = Cave::Entity::Viro();
+		rider.setAnimation(viroAnim);
+		rider.setAnimationFrame(holdFrame);
+		Cave::Entity::Animation noPrev;
+		noPrev.frames.push_back(Cave::Entity::NO_TEXTURE_INDEX);
+		m_cosmicOver[static_cast<size_t>(host)] = std::move(rider);
+		m_cosmicOver[static_cast<size_t>(host)].applyIntoTransition(dir, noPrev, V::SLIDE_INC);
+		caveEntities[static_cast<size_t>(host)].viroInfestOverlay = V::MOUNTING;
+		caveEntities[static_cast<size_t>(host)].viroInfectFrames = 0;
+		return true;
+	}
 
+	// Slide onto the host (full-tile Viro overlaid via viroMountRide). Vacated cell is
+	// floor-only Space; no Space underlay on the host. Infection / infest strip start
+	// when the into-slide finishes (see updateViroInfections).
+	setEntityMoving(host, false);
+	setEntityUpdated(host, true);
+	caveEntities[static_cast<size_t>(host)].applyIntoTransition(dir, viroAnim, V::SLIDE_INC);
 	caveEntities[static_cast<size_t>(host)].viroInfestOverlay = V::MOUNTING;
 	caveEntities[static_cast<size_t>(host)].viroInfectFrames = 0;
-	caveEntities[static_cast<size_t>(host)].clearTransition();
-	setEntityMoving(host, false);
+
+	ensureCosmicUnder();
+	if (host < static_cast<int>(m_cosmicOver.size())
+		&& m_cosmicOver[static_cast<size_t>(host)].getType() == Cave::Entity::Type::Viro)
+		m_cosmicOver[static_cast<size_t>(host)] = Cave::Entity::Base();
 	return true;
 }
 
@@ -5051,27 +5349,17 @@ bool Cave::Map::tryViroChaseStep(const int& index, Cave::Entity::Direction dir, 
 			return tryViroMount(index, prey);
 	}
 
-	if (getEntityTransitioning(dest)) {
-		const bool walkableGhost = hasTrait(Cave::Entity::Trait::Empty, dest)
-			|| isPassableGate(dest);
-		if (!walkableGhost) return false;
-		if (!caveEntities[dest].isAwayTransition()
-			&& getEntityType(dest) != Cave::Entity::Type::Space
-			&& !isPassableGate(dest))
-			return false;
-		Cave::Entity::Base saved = caveEntities[dest];
-		caveEntities[dest].clearTransition();
-		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir, Cave::Entity::Viro::SLIDE_INC))
-			return true;
-		caveEntities[dest] = std::move(saved);
+	// Wait for the monster (or anything) to finish vacating — do not clear the away
+	// ghost and step in early (that caused chase seams).
+	if (getEntityTransitioning(dest))
 		return false;
-	}
 
 	return tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir, Cave::Entity::Viro::SLIDE_INC);
 }
 
 void Cave::Map::updateViroChaseHalfTick() {
-	if (m_state != Cave::State::Play) return;
+	// Keep chasing through Fail (death wait) until Confirm starts the End cover.
+	if (m_state != Cave::State::Play && m_state != Cave::State::Fail) return;
 	for (int index = 0; index < width * height; ++index) {
 		if (getEntityType(index) != Cave::Entity::Type::Viro) continue;
 		if (isMonsterImpactFrozen(index)) continue;
@@ -5084,32 +5372,42 @@ void Cave::Map::updateViroChaseHalfTick() {
 void Cave::Map::updateViroInfections() {
 	using V = Cave::Entity::Viro;
 	if (editorIdle()) return;
-	if (m_state != Cave::State::Play && m_state != Cave::State::Pause)
+	if (m_state != Cave::State::Play && m_state != Cave::State::Pause
+		&& m_state != Cave::State::Fail)
 		return;
 
 	std::vector<int> burst;
 	for (int i = 0; i < width * height; ++i) {
 		Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(i)];
-		// Cosmic mount overlay finished — start infection countdown + infest strip.
+		// Mount into-slide finished — start the infection countdown + infest strip.
 		if (ent.viroInfestOverlay == V::MOUNTING) {
 			if (!isViroInfectable(ent.getType())) {
 				ent.viroInfestOverlay = -1;
 				ent.viroInfectFrames = 0;
+				if (ent.getType() != Cave::Entity::Type::Compressor)
+					ent.clearTransition();
 				ensureCosmicUnder();
 				if (i < static_cast<int>(m_cosmicOver.size())
 					&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro)
 					m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
 				continue;
 			}
-			ensureCosmicUnder();
-			bool mountSliding = false;
-			if (i < static_cast<int>(m_cosmicOver.size())
-				&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro) {
-				mountSliding = m_cosmicOver[static_cast<size_t>(i)].isTransitioning();
-				if (!mountSliding)
-					m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
+			// Compressor: Viro rides on cosmicOver — wait for that slide, not host into.
+			if (ent.getType() == Cave::Entity::Type::Compressor) {
+				ensureCosmicUnder();
+				bool mountSliding = false;
+				if (i < static_cast<int>(m_cosmicOver.size())
+					&& m_cosmicOver[static_cast<size_t>(i)].getType() == Cave::Entity::Type::Viro) {
+					mountSliding = m_cosmicOver[static_cast<size_t>(i)].isTransitioning();
+					if (!mountSliding)
+						m_cosmicOver[static_cast<size_t>(i)] = Cave::Entity::Base();
+				}
+				if (mountSliding) continue;
+				ent.viroInfectFrames = V::INFECT_FRAMES;
+				ent.viroInfestOverlay = 0;
+				continue;
 			}
-			if (mountSliding) continue;
+			if (ent.isIntoTransition()) continue;
 			ent.viroInfectFrames = V::INFECT_FRAMES;
 			ent.viroInfestOverlay = 0;
 			continue;
@@ -5123,7 +5421,7 @@ void Cave::Map::updateViroInfections() {
 			ent.viroInfestOverlay = -1;
 			continue;
 		}
-		if (m_state != Cave::State::Play) continue;
+		if (m_state != Cave::State::Play && m_state != Cave::State::Fail) continue;
 		--ent.viroInfectFrames;
 		if (ent.viroInfectFrames <= 0)
 			burst.push_back(i);
@@ -5145,30 +5443,50 @@ void Cave::Map::updateViro(const int& index) {
 	if (getEntityType(index) != Cave::Entity::Type::Viro) return;
 	if (getEntityTransitioning(index)) return;
 
+	// Wander during Intro like other monsters; hold chase/mount/infect until Play
+	// (and keep infect AI running through Fail until respawn cover).
+	const bool canInfect = m_state == Cave::State::Play
+		|| m_state == Cave::State::Pass
+		|| m_state == Cave::State::Fail;
+	if (!canInfect && m_state != Cave::State::Intro)
+		return;
+
 	int mode = V::mode(caveEntities[index]);
-	const int prey = nearestViroPrey(index);
-	if (viroCanDetectPrey(index, prey)) {
-		V::setMode(caveEntities[index], V::MODE_CHASE);
-		mode = V::MODE_CHASE;
+	if (canInfect) {
+		const int prey = nearestViroPrey(index);
+		if (viroCanDetectPrey(index, prey)) {
+			V::setMode(caveEntities[index], V::MODE_CHASE);
+			mode = V::MODE_CHASE;
+		}
+		else if (mode == V::MODE_CHASE) {
+			V::setMode(caveEntities[index], V::MODE_WANDER);
+			mode = V::MODE_WANDER;
+			caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
+		}
+
+		if (mode == V::MODE_CHASE) {
+			caveEntities[index].targetIndex = prey;
+			if (inBounds(prey) && isAdjacentCell(index, prey)
+				&& !V::isBusy(caveEntities[static_cast<size_t>(prey)])) {
+				// Prey freezes while we're one tile away; only hop on once settled.
+				setEntityMoving(prey, false);
+				if (tryViroMount(index, prey))
+					return;
+				setEntityMoving(index, false);
+				return;
+			}
+			const Cave::Entity::Direction dir = findPathThroughEmpty(index, prey, false);
+			if (dir != Cave::Entity::Direction::NO_DIRECTION
+				&& tryViroChaseStep(index, dir, prey))
+				return;
+			setEntityMoving(index, false);
+			return;
+		}
 	}
 	else if (mode == V::MODE_CHASE) {
+		// Intro: never chase — stay on the protozo-like wander path.
 		V::setMode(caveEntities[index], V::MODE_WANDER);
-		mode = V::MODE_WANDER;
 		caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
-	}
-
-	if (mode == V::MODE_CHASE) {
-		if (inBounds(prey) && isAdjacentCell(index, prey)
-			&& !V::isBusy(caveEntities[static_cast<size_t>(prey)])) {
-			if (tryViroMount(index, prey))
-				return;
-		}
-		const Cave::Entity::Direction dir = findPathThroughEmpty(index, prey, false);
-		if (dir != Cave::Entity::Direction::NO_DIRECTION
-			&& tryViroChaseStep(index, dir, prey))
-			return;
-		setEntityMoving(index, false);
-		return;
 	}
 
 	if (!fullTick) return;
@@ -12522,6 +12840,7 @@ bool Cave::Map::isPredatorPrey(const int& index) const {
 	if (type == Cave::Entity::Type::Predator) return false;
 	if (Cave::Entity::isActiveJimlinShip(type)) return false;
 	if (type == Cave::Entity::Type::God || type == Cave::Entity::Type::Chaos) return false;
+	if (type == Cave::Entity::Type::FunnelCrazed) return false;
 	if (Cave::Entity::isWorm(type)) return false;
 	if (type == Cave::Entity::Type::Puffer || type == Cave::Entity::Type::PufferBody) return false;
 	if (type == Cave::Entity::Type::Charger || type == Cave::Entity::Type::ChargerBody) return false;
@@ -12641,8 +12960,8 @@ void Cave::Map::updatePredator(const int& index) {
 	if (!transforming)
 		updateEntityAnimation(index);
 
-	// Hold still while Viro slides on (cosmic mount overlay).
-	if (V::isMounting(caveEntities[static_cast<size_t>(index)])) {
+	// Hold while mounting + infest overlay (anim already stepped above).
+	if (V::isHoldingHost(caveEntities[static_cast<size_t>(index)])) {
 		setEntityMoving(index, false);
 		return;
 	}
@@ -14049,6 +14368,8 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Caterpillar: return Cave::Entity::Caterpillar();
 	case Cave::Entity::Type::Butterfly: return Cave::Entity::Butterfly();
 	case Cave::Entity::Type::Jelly: return Cave::Entity::Jelly();
+	case Cave::Entity::Type::Molder: return Cave::Entity::Molder();
+	case Cave::Entity::Type::SoulBullet: return Cave::Entity::SoulBullet();
 	case Cave::Entity::Type::Soul: return Cave::Entity::Soul();
 	case Cave::Entity::Type::Funnel: return Cave::Entity::Funnel();
 	case Cave::Entity::Type::FunnelCrazed: return Cave::Entity::FunnelCrazed();
@@ -14115,6 +14436,21 @@ void Cave::Map::updateWell(const int& index) {
 	credit += rateH;
 	if (credit < W::RATE_TICK_THRESHOLD) return;
 
+	const Cave::Entity::Type monster = W::unpackMonster(packed);
+	const int cap = W::getCap(caveEntities[index]);
+	int alive = 0;
+	for (int i = 0; i < width * height; ++i) {
+		if (getEntityType(i) != monster) continue;
+		if (caveEntities[static_cast<size_t>(i)].homeIndex != index) continue;
+		++alive;
+		if (alive >= cap) break;
+	}
+	if (alive >= cap) {
+		// Hold at threshold so a kill can free a slot and spawn on the next beat.
+		credit = W::RATE_TICK_THRESHOLD;
+		return;
+	}
+
 	struct Exit {
 		int cell = OUT_OF_BOUNDS_INDEX;
 		Cave::Entity::Direction dir = Cave::Entity::Direction::NO_DIRECTION;
@@ -14138,7 +14474,7 @@ void Cave::Map::updateWell(const int& index) {
 	const int dest = pick.cell;
 	const Cave::Entity::Direction dir = pick.dir;
 
-	Cave::Entity::Base spawned = monsterFromType(W::unpackMonster(packed));
+	Cave::Entity::Base spawned = monsterFromType(monster);
 	Cave::Entity::Animation monsterAnim = spawned.getAnimation();
 	Cave::Entity::Animation spaceAnim = Cave::Entity::Space().getAnimation();
 	setEntity(dest, std::move(spawned));
@@ -14146,6 +14482,8 @@ void Cave::Map::updateWell(const int& index) {
 		caveEntities[dest].targetIndex = dest;
 		caveEntities[dest].spawnCredit = Cave::Entity::GallopQueen::MODE_NEST;
 	}
+	// Attribute to this well for the spawn cap (homeIndex remaps with the map).
+	caveEntities[dest].homeIndex = index;
 	// Monster underlaid under the well (away previous) slides into the empty neighbour.
 	caveEntities[dest].applyIntoTransition(dir, spaceAnim);
 	caveEntities[index].applyAwayTransition(dir, monsterAnim);
@@ -16122,6 +16460,8 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::ButterflyRelease:
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
+	case Cave::Entity::Type::Molder:
+	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:
 	case Cave::Entity::Type::FunnelCrazed:
@@ -16706,6 +17046,8 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::Caterpillar:
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
+	case Cave::Entity::Type::Molder:
+	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:
 	case Cave::Entity::Type::FunnelCrazed:
@@ -16839,6 +17181,7 @@ bool Cave::Map::isFallableEntity(const int& index) const {
 	case Cave::Entity::Type::KingShipInactive:
 	case Cave::Entity::Type::Compressor:
 	case Cave::Entity::Type::Coral:
+	case Cave::Entity::Type::Sand:
 		return true;
 	case Cave::Entity::Type::Fish:
 		// Bubbled packages fall like boulders even underwater.

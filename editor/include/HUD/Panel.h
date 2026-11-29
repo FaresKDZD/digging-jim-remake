@@ -84,6 +84,7 @@ namespace HUD::Editor {
         static constexpr int MesmerSlotX = 2, MesmerSlotY = 38;
         static constexpr int ParagonSlotX = 0, ParagonSlotY = 39;
         static constexpr int ZohalSlotX = 1, ZohalSlotY = 39;
+        static constexpr int SandSlotX = 2, SandSlotY = 39;
         static constexpr int GateSlotX = 0, GateSlotY = 17;
         static constexpr int JimlinBlockSlotX = 1, JimlinBlockSlotY = 17;
         static constexpr int JimlinShipSlotX = 2, JimlinShipSlotY = 17;
@@ -439,7 +440,7 @@ namespace HUD::Editor {
 
         /// @brief Current scroll row offset for the entity palette.
         int                       m_scrollRow    = 0;
-        static constexpr int      TOTAL_PALETTE_ROWS   = 40;
+        static constexpr int      TOTAL_PALETTE_ROWS   = 41;
         static constexpr int      VISIBLE_PALETTE_ROWS = 10;
         static constexpr int      MAX_SCROLL_ROW       = TOTAL_PALETTE_ROWS - VISIBLE_PALETTE_ROWS;
 

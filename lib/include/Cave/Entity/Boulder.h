@@ -12,7 +12,7 @@ namespace Cave::Entity {
      *
      * Zohal-laid boulders use spawnCredit for wave phase and targetIndex for the
      * wave start frame (globalCounter):
-     *   WAVE_RELEASE — expand-out ripple on lay (~1s)
+     *   WAVE_RELEASE — expand-out ripple on lay (~0.2s)
      *   WAVE_LAID    — marked, waiting to land / settle
      *   WAVE_SHRINK  — land shrink-to-center ripple; removed mid-effect
      */
@@ -27,10 +27,8 @@ namespace Cave::Entity {
 
         /// @brief Centres / ages bound per zohal_boulder_wave.frag pass.
         static constexpr int WAVE_CENTER_CAP = 8;
-        /// @brief Release / shrink wave duration in game ticks (~1s at 8 ticks/sec).
-        static constexpr int WAVE_TICKS = 8;
-        /// @brief Render frames per game tick (matches Utils::TickCounter).
-        static constexpr int FRAMES_PER_TICK = 8;
+        /// @brief Release / shrink wave duration in render frames (~0.2s at 64fps).
+        static constexpr int WAVE_FRAMES = 13;
         /// @brief Age at which a shrinking Zohal boulder is removed (0..1).
         static constexpr float SHRINK_REMOVE_AGE = 0.5f;
 

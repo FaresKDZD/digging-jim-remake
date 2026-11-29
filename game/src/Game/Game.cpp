@@ -277,6 +277,17 @@ void Game::handleCaveLoad(const GameSignal& signal) {
         m_time = initialCaveTime();
         break;
 
+    case GameSignal::CaveCheckpointResume:
+        // Emerald reload finished uncover — keep restored collected/score/time.
+        m_gameState = GameState::CavePlay;
+        m_gameIsPaused = false;
+        m_quitConfirmOpen = false;
+        soundManager.fadeOut(Sound::Effect::Agent);
+        soundManager.fadeOut(Sound::Effect::Puppeteer);
+        soundManager.fadeOut(Sound::Effect::Quasar);
+        soundManager.fadeOut(Sound::Effect::Sentinel);
+        break;
+
     case GameSignal::CaveLoad:
         resetCaveState();
         break;
@@ -873,8 +884,8 @@ void Game::mainGameLoop() {
         }
     }
 
-    auto bindZohalBoulderWaves = [&](sf::Shader& shader, const Cave::Map& m, int offset) {
-        const auto& waves = m.zohalBoulderWaveFx();
+    auto bindCenterTileWaves = [&](sf::Shader& shader,
+        const std::vector<Cave::Map::ZohalBoulderWaveFx>& waves, int offset) {
         const int total = static_cast<int>(waves.size());
         const int n = std::clamp(total - offset, 0, Cave::Entity::Boulder::WAVE_CENTER_CAP);
         shader.setUniform("centerCount", n);
@@ -1197,6 +1208,9 @@ void Game::mainGameLoop() {
                     if (m_survivalMode && survivalWorld) {
                         survivalWorld->respawn(map, this);
                     }
+                    else if (map.hasEmeraldCheckpoint() && map.applyEmeraldCheckpointReload()) {
+                        // Life already spent on CaveLoad; restore progress under uncover anim.
+                    }
                     else {
                         caveManager.startCave(getCaveFileIndex(), getCaveNumber(), &m_caveProperties, &map);
                         map.prepareForPlay();
@@ -1297,7 +1311,8 @@ void Game::mainGameLoop() {
             const bool wantElixirWave = elixirWaveOk && map.hasElixirWaveFx();
             const bool wantAgentWave = agentWaveOk && map.hasAgentWaveFx();
             const bool wantSentinelWave = sentinelWaveOk && map.hasSentinelWaveFx();
-            const bool wantZohalBoulderWave = zohalBoulderWaveOk && map.hasZohalBoulderWaveFx();
+            const bool wantCenterTileWave = zohalBoulderWaveOk
+                && (map.hasZohalBoulderWaveFx() || map.hasSoulSuckWaveFx());
             const bool wantPuppeteerWave = puppeteerWaveOk && map.hasPuppeteerWaveFx();
             const bool wantQuasarBeamWave = quasarBeamWaveOk && map.hasQuasarBeamWaveFx();
 
@@ -1490,8 +1505,8 @@ void Game::mainGameLoop() {
                 }
             }
 
-            // Zohal-laid boulder: circular center-out distort that fades in ~1s.
-            if (wantZohalBoulderWave) {
+            // Zohal boulder + Funnel soul-absorb: circular center-tile distort.
+            if (wantCenterTileWave) {
                 {
                     const sf::Vector2f c = camera.getCenter();
                     const sf::Vector2f s = camera.getSize();
@@ -1499,11 +1514,15 @@ void Game::mainGameLoop() {
                     zohalBoulderWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
                 }
 
-                const int waveTotal = static_cast<int>(map.zohalBoulderWaveFx().size());
+                std::vector<Cave::Map::ZohalBoulderWaveFx> centerWaves = map.zohalBoulderWaveFx();
+                const auto& soulWaves = map.soulSuckWaveFx();
+                centerWaves.insert(centerWaves.end(), soulWaves.begin(), soulWaves.end());
+
+                const int waveTotal = static_cast<int>(centerWaves.size());
                 bool resultInRt = true;
                 for (int offset = 0; offset < waveTotal;
                     offset += Cave::Entity::Boulder::WAVE_CENTER_CAP) {
-                    bindZohalBoulderWaves(zohalBoulderWaveShader, map, offset);
+                    bindCenterTileWaves(zohalBoulderWaveShader, centerWaves, offset);
                     if (resultInRt) {
                         rt.display();
                         parasiteColorRt.setView(screenView);

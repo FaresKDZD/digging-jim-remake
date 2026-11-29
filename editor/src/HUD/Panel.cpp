@@ -275,6 +275,8 @@ int HUD::Editor::Panel::miniTileIndex(Cave::Entity::Type type)
     case T::Mesmer:           return 163;
     case T::Paragon:          return 3; // same mini as Diamond
     case T::Zohal:            return 164;
+    case T::Sand:             return 165;
+    case T::Molder:           return 166;
     case T::MacowEggCook:
     case T::MacowEggCooked:   return 104;
     case T::Caterpillar:
@@ -1413,6 +1415,8 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 116: return Cave::Entity::Type::Mesmer;
     case 117: return Cave::Entity::Type::Paragon;
     case 118: return Cave::Entity::Type::Zohal;
+    case 119: return Cave::Entity::Type::Sand;
+    case 120: return Cave::Entity::Type::Molder;
     default: return Cave::Entity::Type::NoType;
     }
 }
@@ -1609,6 +1613,8 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
     case Cave::Entity::Type::Mesmer: return "Mesmer";
     case Cave::Entity::Type::Paragon: return "Paragon";
     case Cave::Entity::Type::Zohal: return "Zohal";
+    case Cave::Entity::Type::Sand: return "Sand";
+    case Cave::Entity::Type::Molder: return "Molder";
     case Cave::Entity::Type::Lock: return "Lock";
     case Cave::Entity::Type::Key: return "Key";
     case Cave::Entity::Type::Spinel: return "Spinel";
@@ -1797,6 +1803,8 @@ Cave::Entity::Base HUD::Editor::Panel::getNewEntity(Cave::Entity::Type type) {
     case Cave::Entity::Type::Mesmer:          return Cave::Entity::Mesmer();
     case Cave::Entity::Type::Paragon:         return Cave::Entity::Paragon();
     case Cave::Entity::Type::Zohal:           return Cave::Entity::Zohal();
+    case Cave::Entity::Type::Sand:            return Cave::Entity::Sand();
+    case Cave::Entity::Type::Molder:          return Cave::Entity::Molder();
     case Cave::Entity::Type::Lock:            return Cave::Entity::Lock();
     case Cave::Entity::Type::Key:             return Cave::Entity::Key();
     case Cave::Entity::Type::Spinel:          return Cave::Entity::Spinel();

@@ -41,7 +41,7 @@ enum class GameSignal {
     /// @brief Player collected a ruby (flat 100 points, no quota).
     CollectRuby,
 
-    /// @brief Resume play after an emerald soft-respawn (no life loss / load cover).
+    /// @brief Resume play after emerald checkpoint reload (post load uncover; life already spent).
     CaveCheckpointResume,
 
     /// @brief Player has paused the game.

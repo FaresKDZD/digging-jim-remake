@@ -6,7 +6,8 @@ namespace Cave::Entity {
 
     /**
      * @class Emerald
-     * @brief Fallable collectible checkpoint. Last collected overwrites; one soft respawn.
+     * @brief Fallable collectible checkpoint. Last collected overwrites.
+     * Death then uses Fail→End→Load (costs a life) and respawns Jim at this cell.
      */
     class Emerald : public Base {
     public:
