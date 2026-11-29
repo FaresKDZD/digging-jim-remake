@@ -257,6 +257,8 @@ namespace Cave::Entity {
             { "Mesmer", Type::Mesmer },
             { "Zohal", Type::Zohal },
             { "Molder", Type::Molder },
+            { "Radiozo", Type::Radiozo },
+            { "Heaven Gull", Type::HeavenGull },
         };
 
         static constexpr int VITUS_OPTION_COUNT =

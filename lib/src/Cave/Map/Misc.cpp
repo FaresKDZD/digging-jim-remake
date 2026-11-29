@@ -32,6 +32,10 @@ void Cave::Map::createExplosion(const int& index) {
 		createHorizontalExplosion(index);
 		return;
 	}
+	if (getEntityType(index) == Cave::Entity::Type::SoulBullet) {
+		createSoulBulletExplosion(index);
+		return;
+	}
 	if (inBounds(index) && Cave::Entity::Viro::isInfected(caveEntities[static_cast<size_t>(index)])) {
 		createViroBurst(index);
 		return;
@@ -63,6 +67,15 @@ void Cave::Map::createRubyExplosion(const int& index) {
 		cells.push_back(index + offset);
 	}
 	detonateCells(index, cells, false, true);
+}
+
+void Cave::Map::createSoulBulletExplosion(const int& index) {
+	std::vector<int> cells;
+	cells.reserve(m_explosionOffsets.size());
+	for (int offset : m_explosionOffsets) {
+		cells.push_back(index + offset);
+	}
+	detonateCells(index, cells, false, false, false, false, true);
 }
 
 void Cave::Map::createHorizontalExplosion(const int& index) {
@@ -267,7 +280,7 @@ void Cave::Map::createViroBurst(const int& index) {
 	detonateCells(index, cells, false, false, false, true);
 }
 
-void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion, bool pyrozoExplosion, bool viroExplosion) {
+void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion, bool pyrozoExplosion, bool viroExplosion, bool soulBulletExplosion) {
 	std::vector<int> bombIndices;
 	std::vector<int> fusion2Indices;
 	std::vector<int> wormFollowup;
@@ -354,6 +367,8 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 			setEntity(explosionIndex, Cave::Entity::ChaosExplosion());
 		else if (caveGullExplosion)
 			setEntity(explosionIndex, Cave::Entity::CaveGullExplosion());
+		else if (soulBulletExplosion)
+			setEntity(explosionIndex, Cave::Entity::SoulBulletExplosion());
 		else if (pyrozoExplosion)
 			setEntity(explosionIndex, Cave::Entity::PyrozoExplosion());
 		else if (viroExplosion)
@@ -372,7 +387,7 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 			killedPlayer = true;
 	}
 
-	if (caveGullExplosion)
+	if (caveGullExplosion || soulBulletExplosion)
 		m_game->soundManager.play(Sound::Effect::CaveGullExplosion);
 	else
 		m_game->soundManager.play(Sound::Effect::Explosion);

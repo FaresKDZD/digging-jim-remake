@@ -36,6 +36,17 @@ namespace Cave::Entity {
         static constexpr int MODE_IDLE = 0;
         static constexpr int MODE_FORMING = 1;
 
+        struct VariantOption {
+            const char* label;
+            Type type;
+        };
+
+        /// @brief Shared Soul palette slot: Soul + Soul Bullet.
+        static constexpr VariantOption VARIANTS[] = {
+            { "Soul", Type::Soul },
+            { "Soul Bullet", Type::SoulBullet },
+        };
+
         explicit Soul(bool forming = false)
             : Base(Type::Soul, forming ? formAnimation() : idleAnimation()) {
             // Not Crushable ? fallables settle on Souls instead of detonating them.

@@ -111,7 +111,7 @@ namespace Cave {
          * @param properties Pointer to the cave properties (width, height, timings, etc.).
          * @param tileData Vector of raw tile identifiers used to populate cave entities.
          */
-        void generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells = {}, const std::vector<Cave::PortalRecord>& portals = {}, const std::vector<Cave::CosmicRecord>& cosmics = {}, const std::vector<Cave::GenomRecord>& genoms = {}, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles = {}, const std::vector<Cave::HiveBubbleRecord>& waterUnders = {}, const std::vector<Cave::TrapFullRecord>& trapFulls = {});
+        void generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells = {}, const std::vector<Cave::PortalRecord>& portals = {}, const std::vector<Cave::CosmicRecord>& cosmics = {}, const std::vector<Cave::GenomRecord>& genoms = {}, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles = {}, const std::vector<Cave::HiveBubbleRecord>& waterUnders = {}, const std::vector<Cave::TrapFullRecord>& trapFulls = {}, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders = {});
 
         /**
          * @brief Updates the cave state and its entities.
@@ -156,6 +156,9 @@ namespace Cave {
 
         /// @brief Write cells that currently have water covered under another entity.
         void collectWaterUnderRecords(std::vector<Cave::HiveBubbleRecord>& out) const;
+
+        /// @brief Write cells that currently have surface elixir covered under another entity.
+        void collectElixirSurfaceUnderRecords(std::vector<Cave::HiveBubbleRecord>& out) const;
 
         /// @brief Write full-trap contents (monster type + Genom/Fish look).
         void collectTrapFullRecords(std::vector<Cave::TrapFullRecord>& out) const;
@@ -393,8 +396,9 @@ namespace Cave {
         bool hasSentinelWaveFx() const { return !m_sentinelWaveFx.empty(); }
         const std::vector<SentinelWaveFx>& sentinelWaveFx() const { return m_sentinelWaveFx; }
 
-        /// @brief Center-tile wave FX (origin + 0..1 age + mode: 0=expand, 1=shrink).
-        /// Used for Zohal-laid boulders and Funnel soul-absorb.
+        /// @brief Center-tile wave FX (origin + 0..1 age + mode:
+        /// 0=expand, 1=shrink, 2=subtle expand for Paragon in water).
+        /// Used for Zohal-laid boulders, Funnel soul-absorb, and wet Paragon.
         struct ZohalBoulderWaveFx {
             sf::Vector2f origin{ 0.f, 0.f };
             float age = 0.f;
@@ -468,8 +472,14 @@ namespace Cave {
         void drawNebulaMask(sf::RenderTarget& target) const;
         /// @brief Draw red quads at elixir cell positions (R channel of the elixir wave mask).
         void drawElixirMask(sf::RenderTarget& target) const;
+        /// @brief Draw red quads at surface-elixir strip positions (post-distort color-wave only).
+        void drawElixirSurfaceMask(sf::RenderTarget& target) const;
         /// @brief Draw water tile sprites only (for edge-gap fill during the water wave pass).
         void drawWaterOverlays(sf::RenderTarget& target, sf::RenderStates states) const;
+        /// @brief True when exposed / under-occupant elixir surface strips need drawing.
+        bool hasElixirSurfaceOverlays() const { return !m_elixirSurfaceDraws.empty(); }
+        /// @brief Draw surface elixir strips (call after distort post-FX; then color-wave them).
+        void drawElixirSurfaceOverlays(sf::RenderTarget& target, sf::RenderStates states) const;
         /// @brief True during spawn / death-cover / respawn loading-tile animation.
         bool hasLoadingOverlays() const {
             return m_state == Cave::State::Load || m_state == Cave::State::End;
@@ -1262,6 +1272,30 @@ namespace Cave {
          * @param index The entity index of the Protozo.
          */
         void updateProtoza(const int& index);
+        void updateRadiozo(const int& index);
+        /// @brief True if this cell blocks Radiozo Empty walks (treat as wall).
+        bool isRadiozoWall(const int& cell) const;
+        /// @brief True if any wall (incl. diagonal / map edge) sits in the 3x3 around index.
+        bool radiozoHasWallIn3x3(const int& index) const;
+        /// @brief Nearest wall cell by Manhattan distance (any direction; no left bias).
+        int findNearestRadiozoWall(const int& index) const;
+        /// @brief Facing that puts the contact wall on the left (travel: R↓ D← L↑ U→).
+        Cave::Entity::Direction radiozoLatchFacing(const int& index) const;
+        /// @brief Left-hand Empty follow with Protozo-style moving-gated turnaround.
+        void tryRadiozoWallFollow(const int& index);
+        /// @brief First Empty step toward the nearest wall's 3x3 neighborhood.
+        Cave::Entity::Direction findPathRadiozoToWall(const int& index);
+        /// @brief Ortho touch: Dirt/Snow/Magma/Moss → Nebula; boulder variants → MagicBoulder.
+        void radiozoTouchConvert(const int& index);
+        void updateHeavenGull(const int& index);
+        /// @brief Facing that puts the contact wall on the right (travel: R↑ D→ L↓ U←).
+        Cave::Entity::Direction heavenGullLatchFacing(const int& index) const;
+        /// @brief Right-hand Empty follow with Protozo-style moving-gated turnaround.
+        void tryHeavenGullWallFollow(const int& index);
+        /// @brief Random Space/Water landing (never self / Jim / mid-slide).
+        int pickHeavenGullTeleportDest(const int& from) const;
+        /// @brief Leave-cell warp after Heaven Gull vanish pause finishes.
+        bool warpHeavenGull(const int& index, const int& dest);
         void updateYeti(const int& index);
         void updateSleeper(const int& index);
         void updateSnowStorm(const int& index);
@@ -1414,6 +1448,23 @@ namespace Cave {
         void updateJelly(const int& index);
         void updateMolder(const int& index);
         void updateSoulBullet(const int& index);
+        /// @brief Chase AI for a SoulBullet living under a solid at this cell.
+        void updateBuriedSoulBullet(const int& index);
+        /// @brief Run chase for every buried SoulBullet after the main entity pass.
+        void updateBuriedSoulBullets();
+        /// @brief Path through any tile (solids as underlay) toward Jim.
+        Cave::Entity::Direction findPathSoulBullet(const int& index);
+        /// @brief Step SoulBullet onto Empty or bury it under a solid/object.
+        bool tryMoveSoulBullet(const int& index, const Cave::Entity::Direction& direction);
+        bool hasBuriedSoulBullet(const int& index) const;
+        bool hasSoulBulletAt(const int& index) const;
+        void ensureSoulBulletUnder();
+        void clearBuriedSoulBullet(const int& index);
+        /// @brief True if SoulBullet should occupy caveEntities here (not bury).
+        /// Open Water counts as surface; water-logged solids stay buried.
+        bool soulBulletSurfacesHere(const int& index) const;
+        /// @brief Metal, pipes, and closed gates block SoulBullet move + pathfind.
+        bool isSoulBulletBarrier(const int& index) const;
         void updateZohal(const int& index);
         /// @brief Nearest path-reachable empty perch above Jim (same column).
         int pickZohalAboveJimGoal(const int& from);
@@ -2537,8 +2588,9 @@ namespace Cave {
         void createExplosion(const int& index, bool triggerBomb);
         void createHorizontalExplosion(const int& index);
         void createRubyExplosion(const int& index);
+        void createSoulBulletExplosion(const int& index);
         void createSingularityExplosion(const int& index);
-        void detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion = false, bool pyrozoExplosion = false, bool viroExplosion = false);
+        void detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion = false, bool pyrozoExplosion = false, bool viroExplosion = false, bool soulBulletExplosion = false);
 
         /// @brief Intact obsidian cracks instead of exploding. Returns true if the cell absorbed the blast.
         bool absorbObsidianExplosion(const int& index);
@@ -2650,6 +2702,7 @@ namespace Cave {
             std::vector<char> elixirSurfaceUnder;
             std::vector<Cave::Entity::Base> cosmicUnder;
             std::vector<Cave::Entity::Base> cosmicOver;
+            std::vector<Cave::Entity::Base> soulBulletUnder;
             std::vector<InventorySlot> inventoryOrder;
             int inventorySelected = 0;
             int hollowCarried = 0;
@@ -2890,6 +2943,8 @@ namespace Cave {
         std::vector<char> m_elixirSurfaceUnder;
         std::vector<Cave::Entity::Base> m_cosmicUnder;
         std::vector<Cave::Entity::Base> m_cosmicOver;
+        /// @brief SoulBullet phasing under solids/objects (host stays in caveEntities).
+        std::vector<Cave::Entity::Base> m_soulBulletUnder;
         bool m_cosmicGenesis = false;
         Cave::Entity::Cosmic::GenesisPhase m_cosmicPhase = Cave::Entity::Cosmic::GenesisPhase::None;
         int m_nihilusSpaceAcc = 0;

@@ -225,6 +225,9 @@ namespace Cave::Entity {
         Sand,
         Molder,
         SoulBullet,
+        Radiozo,
+        SoulBulletExplosion,
+        HeavenGull,
     };
 
     inline bool isLandmine(Type type) {
@@ -331,6 +334,10 @@ namespace Cave::Entity {
 
     inline bool isGodVariant(Type type) {
         return type == Type::God || type == Type::Chaos;
+    }
+
+    inline bool isSoulVariant(Type type) {
+        return type == Type::Soul || type == Type::SoulBullet;
     }
 
     inline bool isDirtVariant(Type type) {
@@ -456,6 +463,8 @@ namespace Cave::Entity {
         case Type::Zohal:
         case Type::Molder:
         case Type::SoulBullet:
+        case Type::Radiozo:
+        case Type::HeavenGull:
             return true;
         default:
             return false;
@@ -596,6 +605,7 @@ namespace Cave::Entity {
         case Type::Explosion:
         case Type::CaveGullExplosion:
         case Type::ChaosExplosion:
+        case Type::SoulBulletExplosion:
         case Type::PyrozoExplosion:
         case Type::ViroExplosion:
         case Type::SingularityExplosion:

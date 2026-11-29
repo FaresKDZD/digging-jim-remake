@@ -16,6 +16,440 @@ void Cave::Map::updateProtoza(const int& index) {
 	tryWallFollowEmpty(index, false);
 }
 
+bool Cave::Map::isRadiozoWall(const int& cell) const {
+	if (!inBounds(cell)) return true;
+	const Cave::Entity::Type t = getEntityType(cell);
+	// Terrain / solids only — never treat monsters as walls to seek or hug.
+	if (Cave::Entity::isMonster(t))
+		return false;
+	if (hasTrait(Cave::Entity::Trait::Empty, cell)
+		|| isPassableGate(cell)
+		|| t == Cave::Entity::Type::Fire
+		|| t == Cave::Entity::Type::Landmine)
+		return false;
+	return true;
+}
+
+bool Cave::Map::radiozoHasWallIn3x3(const int& index) const {
+	if (!inBounds(index) || width <= 0) return false;
+	const int cx = index % width;
+	const int cy = index / width;
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int nx = cx + dx;
+			const int ny = cy + dy;
+			if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+				return true;
+			if (isRadiozoWall(ny * width + nx))
+				return true;
+		}
+	}
+	return false;
+}
+
+int Cave::Map::findNearestRadiozoWall(const int& index) const {
+	if (!inBounds(index) || width <= 0) return OUT_OF_BOUNDS_INDEX;
+	const int ix = index % width;
+	const int iy = index / width;
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = std::numeric_limits<int>::max();
+	for (int y = 0; y < height; ++y) {
+		for (int x = 0; x < width; ++x) {
+			const int cell = y * width + x;
+			if (cell == index || !isRadiozoWall(cell)) continue;
+			const int dist = std::abs(x - ix) + std::abs(y - iy);
+			if (dist < bestDist) {
+				bestDist = dist;
+				best = cell;
+			}
+		}
+	}
+	return best;
+}
+
+Cave::Entity::Direction Cave::Map::radiozoLatchFacing(const int& index) const {
+	if (!inBounds(index) || width <= 0)
+		return getEntityDirection(index);
+
+	const int cx = index % width;
+	const int cy = index / width;
+	int bestDx = 0;
+	int bestDy = 0;
+	int bestScore = std::numeric_limits<int>::max();
+	// Prefer cardinal contact (score 1) over diagonal (score 2).
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int nx = cx + dx;
+			const int ny = cy + dy;
+			const bool wall = (nx < 0 || ny < 0 || nx >= width || ny >= height)
+				|| isRadiozoWall(ny * width + nx);
+			if (!wall) continue;
+			const int score = std::abs(dx) + std::abs(dy);
+			if (score < bestScore) {
+				bestScore = score;
+				bestDx = dx;
+				bestDy = dy;
+			}
+		}
+	}
+
+	if (bestScore == std::numeric_limits<int>::max()) {
+		const int wall = findNearestRadiozoWall(index);
+		if (inBounds(wall)) {
+			bestDx = (wall % width) - cx;
+			bestDy = (wall / width) - cy;
+		}
+	}
+
+	// Wall on right → face down; down → left; left → up; up → right.
+	if (std::abs(bestDx) >= std::abs(bestDy)) {
+		if (bestDx > 0) return Cave::Entity::Direction::DOWN;
+		if (bestDx < 0) return Cave::Entity::Direction::UP;
+	}
+	if (bestDy > 0) return Cave::Entity::Direction::LEFT;
+	if (bestDy < 0) return Cave::Entity::Direction::RIGHT;
+	return getEntityDirection(index);
+}
+
+void Cave::Map::tryRadiozoWallFollow(const int& index) {
+	const auto arc = Cave::Entity::anticlockwiseArc(getEntityDirection(index));
+
+	// Prefer left-hand Empty moves that keep a wall in the destination 3x3
+	// (so diagonal/corner contact is not abandoned).
+	for (int i = 0; i < 3; ++i) {
+		const int dest = getIndex(index, arc[static_cast<size_t>(i)]);
+		if (dest == OUT_OF_BOUNDS_INDEX || !radiozoHasWallIn3x3(dest)) continue;
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[static_cast<size_t>(i)]))
+			return;
+	}
+	for (int i = 0; i < 3; ++i) {
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[static_cast<size_t>(i)]))
+			return;
+	}
+	// Same as Protozo: only U-turn when moving is clear (dead-end beat).
+	if (!getEntityMoving(index)
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[3]))
+		return;
+	setEntityMoving(index, false);
+}
+
+Cave::Entity::Direction Cave::Map::findPathRadiozoToWall(const int& index) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (index < 0 || index >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	const int wall = findNearestRadiozoWall(index);
+	if (wall == OUT_OF_BOUNDS_INDEX)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	const int wx = wall % width;
+	const int wy = wall / width;
+	auto nearTargetWall = [this, wx, wy](int cell) {
+		if (!inBounds(cell) || cell == (wy * width + wx)) return false;
+		const int cx = cell % width;
+		const int cy = cell / width;
+		return std::max(std::abs(cx - wx), std::abs(cy - wy)) == 1;
+	};
+
+	auto canPlanThrough = [this](int cell) {
+		if (isMonsterWalkable(cell)) return true;
+		const Cave::Entity::Type t = getEntityType(cell);
+		return t == Cave::Entity::Type::Fire || t == Cave::Entity::Type::Landmine;
+	};
+
+	// Already in the target wall's 3x3 — caller should wall-follow.
+	if (nearTargetWall(index) || radiozoHasWallIn3x3(index))
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	// Expand UP/DOWN/LEFT/RIGHT evenly — do not prefer LEFT first.
+	static constexpr Cave::Entity::Direction kExpandOrder[] = {
+		Cave::Entity::Direction::UP,
+		Cave::Entity::Direction::DOWN,
+		Cave::Entity::Direction::LEFT,
+		Cave::Entity::Direction::RIGHT,
+	};
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction step : kExpandOrder) {
+			const int next = getIndex(current, step);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? step
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (nearTargetWall(next))
+				return first;
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+void Cave::Map::radiozoTouchConvert(const int& index) {
+	if (!inBounds(index)) return;
+	for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+		const int cell = getIndex(index, step);
+		if (!inBounds(cell) || getEntityTransitioning(cell)) continue;
+		const Cave::Entity::Type t = getEntityType(cell);
+		if (t == Cave::Entity::Type::Dirt
+			|| t == Cave::Entity::Type::Snow
+			|| t == Cave::Entity::Type::Magma
+			|| t == Cave::Entity::Type::Moss) {
+			setEntity(cell, Cave::Entity::Nebula());
+		}
+		else if (Cave::Entity::isBoulder(t)) {
+			setEntity(cell, Cave::Entity::MagicBoulder());
+		}
+	}
+}
+
+void Cave::Map::updateRadiozo(const int& index) {
+	using R = Cave::Entity::Radiozo;
+	if (handleEnemyBasicUpdate(index)) return;
+	if (getEntityType(index) != Cave::Entity::Type::Radiozo) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	if (radiozoHasWallIn3x3(index)) {
+		// First contact after seeking: face so the wall sits on the left —
+		// right-wall travels down, down-wall left, left-wall up, up-wall right.
+		if (R::mode(ent) != R::MODE_FOLLOW) {
+			setEntityDirection(index, radiozoLatchFacing(index));
+			R::setMode(ent, R::MODE_FOLLOW);
+		}
+		tryRadiozoWallFollow(index);
+	}
+	else {
+		R::setMode(ent, R::MODE_SEEK);
+		const Cave::Entity::Direction dir = findPathRadiozoToWall(index);
+		if (dir == Cave::Entity::Direction::NO_DIRECTION
+			|| !tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+			setEntityMoving(index, false);
+	}
+
+	// Convert from the cell Radiozo occupies after any move this tick.
+	int pos = index;
+	if (getEntityType(index) != Cave::Entity::Type::Radiozo) {
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(index, step);
+			if (!inBounds(next)) continue;
+			if (getEntityType(next) == Cave::Entity::Type::Radiozo
+				&& getEntityMoving(next)) {
+				pos = next;
+				break;
+			}
+		}
+	}
+	radiozoTouchConvert(pos);
+}
+
+Cave::Entity::Direction Cave::Map::heavenGullLatchFacing(const int& index) const {
+	if (!inBounds(index) || width <= 0)
+		return getEntityDirection(index);
+
+	const int cx = index % width;
+	const int cy = index / width;
+	int bestDx = 0;
+	int bestDy = 0;
+	int bestScore = std::numeric_limits<int>::max();
+	// Prefer cardinal contact (score 1) over diagonal (score 2).
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int nx = cx + dx;
+			const int ny = cy + dy;
+			const bool wall = (nx < 0 || ny < 0 || nx >= width || ny >= height)
+				|| isRadiozoWall(ny * width + nx);
+			if (!wall) continue;
+			const int score = std::abs(dx) + std::abs(dy);
+			if (score < bestScore) {
+				bestScore = score;
+				bestDx = dx;
+				bestDy = dy;
+			}
+		}
+	}
+
+	if (bestScore == std::numeric_limits<int>::max()) {
+		const int wall = findNearestRadiozoWall(index);
+		if (inBounds(wall)) {
+			bestDx = (wall % width) - cx;
+			bestDy = (wall / width) - cy;
+		}
+	}
+
+	// Right-hand latch (mirror of Radiozo): wall-right → up; down → right;
+	// left → down; up → left.
+	if (std::abs(bestDx) >= std::abs(bestDy)) {
+		if (bestDx > 0) return Cave::Entity::Direction::UP;
+		if (bestDx < 0) return Cave::Entity::Direction::DOWN;
+	}
+	if (bestDy > 0) return Cave::Entity::Direction::RIGHT;
+	if (bestDy < 0) return Cave::Entity::Direction::LEFT;
+	return getEntityDirection(index);
+}
+
+void Cave::Map::tryHeavenGullWallFollow(const int& index) {
+	const auto arc = Cave::Entity::clockwiseArc(getEntityDirection(index));
+
+	// Prefer right-hand Empty moves that keep a wall in the destination 3x3.
+	for (int i = 0; i < 3; ++i) {
+		const int dest = getIndex(index, arc[static_cast<size_t>(i)]);
+		if (dest == OUT_OF_BOUNDS_INDEX || !radiozoHasWallIn3x3(dest)) continue;
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[static_cast<size_t>(i)]))
+			return;
+	}
+	for (int i = 0; i < 3; ++i) {
+		if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[static_cast<size_t>(i)]))
+			return;
+	}
+	if (!getEntityMoving(index)
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[3]))
+		return;
+	setEntityMoving(index, false);
+}
+
+int Cave::Map::pickHeavenGullTeleportDest(const int& from) const {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (from < 0 || from >= cellCount) return OUT_OF_BOUNDS_INDEX;
+
+	const int jim = nearestJimIndex(from);
+	std::vector<int> candidates;
+	candidates.reserve(64);
+	for (int i = 0; i < cellCount; ++i) {
+		if (i == from || i == jim) continue;
+		if (getEntityTransitioning(i)) continue;
+		const Cave::Entity::Type t = getEntityType(i);
+		if (t != Cave::Entity::Type::Space && t != Cave::Entity::Type::Water)
+			continue;
+		if (Cave::Entity::isHuntTarget(t)) continue;
+		candidates.push_back(i);
+	}
+	if (candidates.empty()) return OUT_OF_BOUNDS_INDEX;
+	return candidates[static_cast<size_t>(
+		Utils::randomInteger(0, static_cast<int>(candidates.size()) - 1))];
+}
+
+bool Cave::Map::warpHeavenGull(const int& index, const int& dest) {
+	using H = Cave::Entity::HeavenGull;
+	if (!inBounds(index) || !inBounds(dest) || dest == index) return false;
+	if (getEntityTransitioning(index) || getEntityTransitioning(dest)) return false;
+	const Cave::Entity::Type destType = getEntityType(dest);
+	if (destType != Cave::Entity::Type::Space && destType != Cave::Entity::Type::Water)
+		return false;
+	if (Cave::Entity::isHuntTarget(destType)) return false;
+
+	coverPassableGate(dest);
+	Cave::Entity::Base mover = std::move(caveEntities[static_cast<size_t>(index)]);
+	if (!restoreCoveredPassable(index)) {
+		caveEntities[static_cast<size_t>(index)] = Cave::Entity::Space();
+	}
+	caveEntities[static_cast<size_t>(dest)] = std::move(mover);
+	Cave::Entity::Base& landed = caveEntities[static_cast<size_t>(dest)];
+	H::setMode(landed, H::MODE_TELEPORT_IN);
+	landed.targetIndex = OUT_OF_BOUNDS_INDEX;
+	landed.extra = 0;
+	landed.setAnimation(H::teleportAnimation(true));
+	setEntityMoving(dest, false);
+	return true;
+}
+
+void Cave::Map::updateHeavenGull(const int& index) {
+	using H = Cave::Entity::HeavenGull;
+	if (editorIdle()) {
+		updateEntityAnimation(index);
+		return;
+	}
+	if (getEntityType(index) != Cave::Entity::Type::HeavenGull) return;
+
+	Cave::Entity::Base& ent = caveEntities[static_cast<size_t>(index)];
+	const int mode = H::mode(ent);
+
+	if (mode == H::MODE_TELEPORT_OUT) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
+			const int dest = caveEntities[static_cast<size_t>(index)].targetIndex;
+			if (!warpHeavenGull(index, dest)) {
+				H::setMode(caveEntities[static_cast<size_t>(index)], H::MODE_SEEK);
+				caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+				caveEntities[static_cast<size_t>(index)].extra = 0;
+				H::setCooldown(caveEntities[static_cast<size_t>(index)], H::TELEPORT_COOLDOWN);
+				setEntityAnimation(index, H::idleAnimation());
+			}
+		}
+		return;
+	}
+
+	if (mode == H::MODE_TELEPORT_IN) {
+		if (handleEnemyDeath(index)) return;
+		if (getEntityTransitioning(index)) return;
+		updateEntityAnimation(index);
+		setEntityMoving(index, false);
+		if (caveEntities[static_cast<size_t>(index)].animationLoopCompleted()) {
+			H::setMode(caveEntities[static_cast<size_t>(index)], H::MODE_SEEK);
+			caveEntities[static_cast<size_t>(index)].targetIndex = OUT_OF_BOUNDS_INDEX;
+			caveEntities[static_cast<size_t>(index)].extra = 0;
+			H::setCooldown(caveEntities[static_cast<size_t>(index)], H::TELEPORT_COOLDOWN);
+			setEntityAnimation(index, H::idleAnimation());
+		}
+		return;
+	}
+
+	if (handleEnemyBasicUpdate(index)) return;
+	if (getEntityType(index) != Cave::Entity::Type::HeavenGull) return;
+
+	int& cooldown = caveEntities[static_cast<size_t>(index)].dutyTicks;
+	if (cooldown > 0) {
+		--cooldown;
+	}
+	else {
+		const int dest = pickHeavenGullTeleportDest(index);
+		if (inBounds(dest) && dest != index) {
+			Cave::Entity::Base& gull = caveEntities[static_cast<size_t>(index)];
+			gull.targetIndex = dest;
+			gull.extra = 0;
+			H::setMode(gull, H::MODE_TELEPORT_OUT);
+			setEntityAnimation(index, H::teleportAnimation(false));
+			setEntityMoving(index, false);
+			return;
+		}
+		H::setCooldown(caveEntities[static_cast<size_t>(index)], H::TELEPORT_COOLDOWN);
+	}
+
+	Cave::Entity::Base& gull = caveEntities[static_cast<size_t>(index)];
+	if (radiozoHasWallIn3x3(index)) {
+		// First contact after seeking: face so the wall sits on the right.
+		if (H::mode(gull) != H::MODE_FOLLOW) {
+			setEntityDirection(index, heavenGullLatchFacing(index));
+			H::setMode(gull, H::MODE_FOLLOW);
+		}
+		tryHeavenGullWallFollow(index);
+		return;
+	}
+
+	H::setMode(gull, H::MODE_SEEK);
+	const Cave::Entity::Direction dir = findPathRadiozoToWall(index);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+		return;
+	setEntityMoving(index, false);
+}
+
 void Cave::Map::updateYeti(const int& index) {
 	if (handleEnemyBasicUpdate(index)) return;
 	if (getEntityType(index) != Cave::Entity::Type::Yeti) return;
@@ -3459,6 +3893,203 @@ void Cave::Map::updateMolder(const int& index) {
 	wanderTowardRandomEmpty(index, M::HOLD_TICKS);
 }
 
+void Cave::Map::ensureSoulBulletUnder() {
+	const size_t n = static_cast<size_t>(width * height);
+	if (m_soulBulletUnder.size() != n)
+		m_soulBulletUnder.assign(n, Cave::Entity::Base());
+}
+
+bool Cave::Map::hasBuriedSoulBullet(const int& index) const {
+	if (!inBounds(index) || index >= static_cast<int>(m_soulBulletUnder.size()))
+		return false;
+	return m_soulBulletUnder[static_cast<size_t>(index)].getType()
+		== Cave::Entity::Type::SoulBullet;
+}
+
+bool Cave::Map::hasSoulBulletAt(const int& index) const {
+	if (!inBounds(index)) return false;
+	if (getEntityType(index) == Cave::Entity::Type::SoulBullet) return true;
+	return hasBuriedSoulBullet(index);
+}
+
+void Cave::Map::clearBuriedSoulBullet(const int& index) {
+	if (!inBounds(index)) return;
+	ensureSoulBulletUnder();
+	m_soulBulletUnder[static_cast<size_t>(index)] = Cave::Entity::Base();
+}
+
+bool Cave::Map::soulBulletSurfacesHere(const int& index) const {
+	if (!inBounds(index)) return false;
+	// Open Water / Empty: occupy like other monsters (bullet shows under the water overlay).
+	// Water-logged solids stay buried so the host is not dug — chase wave marks those cells.
+	if (isMonsterWalkable(index)) return true;
+	const Cave::Entity::Type t = getEntityType(index);
+	if (t == Cave::Entity::Type::Elixir && isElixirSurface(index)) return true;
+	if (t == Cave::Entity::Type::Fire || t == Cave::Entity::Type::Landmine) return true;
+	return false;
+}
+
+bool Cave::Map::isSoulBulletBarrier(const int& index) const {
+	if (!inBounds(index)) return true;
+	const Cave::Entity::Type t = getEntityType(index);
+	if (t == Cave::Entity::Type::SolidWall) return true;
+	if (Cave::Entity::isGateVariant(t) && !isPassableGate(index)) return true;
+	switch (t) {
+	case Cave::Entity::Type::SolidTubeLeft:
+	case Cave::Entity::Type::TubeLeft:
+	case Cave::Entity::Type::SolidTubeRight:
+	case Cave::Entity::Type::TubeRight:
+	case Cave::Entity::Type::SolidTubeDown:
+	case Cave::Entity::Type::TubeDown:
+	case Cave::Entity::Type::SolidTubeUp:
+	case Cave::Entity::Type::TubeUp:
+	case Cave::Entity::Type::SolidTubeHorizontal:
+	case Cave::Entity::Type::TubeHorizontal:
+	case Cave::Entity::Type::SolidTubeVertical:
+	case Cave::Entity::Type::TubeVertical:
+	case Cave::Entity::Type::TubeCross:
+		return true;
+	default:
+		return false;
+	}
+}
+
+Cave::Entity::Direction Cave::Map::findPathSoulBullet(const int& index) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	const int prey = nearestJimIndex(index);
+	if (index < 0 || index >= cellCount || prey < 0 || prey >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == prey) return Cave::Entity::Direction::NO_DIRECTION;
+
+	auto canPlanThrough = [this](int cell) {
+		// Jim is the goal; metal / pipes / closed gates and other SoulBullets block.
+		const Cave::Entity::Type t = getEntityType(cell);
+		if (Cave::Entity::isHuntTarget(t)) return true;
+		if (isSoulBulletBarrier(cell)) return false;
+		if (hasSoulBulletAt(cell)) return false;
+		return true;
+	};
+
+	for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+		if (getIndex(index, step) == prey)
+			return step;
+	}
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, step);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (next != prey && !canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? step
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (next == prey)
+				return first;
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+bool Cave::Map::tryMoveSoulBullet(const int& index, const Cave::Entity::Direction& direction) {
+	using SB = Cave::Entity::SoulBullet;
+	if (editorIdle()) return false;
+	if (direction == Cave::Entity::Direction::NO_DIRECTION) return false;
+	const int dest = getIndex(index, direction);
+	if (!inBounds(dest) || dest == index) return false;
+
+	ensureSoulBulletUnder();
+	const bool fromBuried = hasBuriedSoulBullet(index);
+	const bool fromSurface = getEntityType(index) == Cave::Entity::Type::SoulBullet;
+	if (!fromBuried && !fromSurface) return false;
+
+	if (fromSurface && getEntityTransitioning(index)) return false;
+	if (fromBuried && m_soulBulletUnder[static_cast<size_t>(index)].isTransitioning())
+		return false;
+	if (hasSoulBulletAt(dest) && dest != index) return false;
+
+	const Cave::Entity::Type destType = getEntityType(dest);
+	// Metal / pipes / closed gates block surface travel and under-solid burying.
+	if (isSoulBulletBarrier(dest)) return false;
+	if (Cave::Entity::isHuntTarget(destType)) {
+		if (fromSurface)
+			setEntity(index, Cave::Entity::Space());
+		else
+			clearBuriedSoulBullet(index);
+		// Center on the bullet tile (Gull-style 3x3 → Paragons), not Jim.
+		createSoulBulletExplosion(index);
+		return true;
+	}
+
+	const bool destSurface = soulBulletSurfacesHere(dest);
+	Cave::Entity::Base bullet = fromBuried
+		? std::move(m_soulBulletUnder[static_cast<size_t>(index)])
+		: std::move(caveEntities[static_cast<size_t>(index)]);
+	bullet.clearTransition();
+	SB::setMode(bullet, SB::MODE_CHASE);
+	SB::clearWave(bullet);
+
+	Cave::Entity::Animation sourceAnim = bullet.getAnimation();
+	if (sourceAnim.frames.empty())
+		sourceAnim = SB::idleAnimation();
+	Cave::Entity::Animation destPrev = destSurface
+		? ((destType == Cave::Entity::Type::Water
+			|| (destType == Cave::Entity::Type::Elixir && isElixirSurface(dest))
+			|| isPassableGate(dest))
+			? Cave::Entity::Space().getAnimation()
+			: caveEntities[static_cast<size_t>(dest)].getAnimation())
+		: caveEntities[static_cast<size_t>(dest)].getAnimation();
+	if (destPrev.frames.empty())
+		destPrev = Cave::Entity::Space().getAnimation();
+
+	if (fromBuried)
+		m_soulBulletUnder[static_cast<size_t>(index)] = Cave::Entity::Base();
+	else if (!restoreCoveredPassable(index))
+		caveEntities[static_cast<size_t>(index)] = Cave::Entity::Space();
+
+	if (destSurface) {
+		// Occupy like a normal walker (covers water / surface elixir / gates).
+		if (destType == Cave::Entity::Type::Water
+			|| (destType == Cave::Entity::Type::Elixir && isElixirSurface(dest))
+			|| isPassableGate(dest))
+			coverPassableGate(dest);
+		caveEntities[static_cast<size_t>(dest)] = std::move(bullet);
+		// Leave-slide lives on the underlay ghost when emerging from a solid.
+		if (fromBuried)
+			m_soulBulletUnder[static_cast<size_t>(index)].applyAwayTransition(direction, sourceAnim);
+		else
+			caveEntities[static_cast<size_t>(index)].applyAwayTransition(direction, sourceAnim);
+		caveEntities[static_cast<size_t>(dest)].applyIntoTransition(direction, destPrev);
+		setEntityMoving(dest, true);
+		if (destType == Cave::Entity::Type::Landmine)
+			createExplosion(dest);
+		else if (destType == Cave::Entity::Type::Fire)
+			createExplosion(dest);
+		return true;
+	}
+
+	// Bury under the solid/object — host stays in caveEntities.
+	m_soulBulletUnder[static_cast<size_t>(dest)] = std::move(bullet);
+	m_soulBulletUnder[static_cast<size_t>(dest)].processed = true;
+	if (fromBuried)
+		m_soulBulletUnder[static_cast<size_t>(index)].applyAwayTransition(direction, sourceAnim);
+	else
+		caveEntities[static_cast<size_t>(index)].applyAwayTransition(direction, sourceAnim);
+	m_soulBulletUnder[static_cast<size_t>(dest)].applyIntoTransition(direction, destPrev);
+	return true;
+}
+
 void Cave::Map::updateSoulBullet(const int& index) {
 	using SB = Cave::Entity::SoulBullet;
 	if (getEntityType(index) != Cave::Entity::Type::SoulBullet) return;
@@ -3490,9 +4121,9 @@ void Cave::Map::updateSoulBullet(const int& index) {
 		return;
 	}
 
-	const Cave::Entity::Direction dir = findPathToJim(index);
+	const Cave::Entity::Direction dir = findPathSoulBullet(index);
 	if (dir != Cave::Entity::Direction::NO_DIRECTION) {
-		tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir);
+		tryMoveSoulBullet(index, dir);
 		return;
 	}
 
@@ -3500,11 +4131,92 @@ void Cave::Map::updateSoulBullet(const int& index) {
 	const int ey = index / width;
 	const int jx = prey % width;
 	const int jy = prey / width;
-	if (ex > jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::LEFT)) return;
-	if (ex < jx && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::RIGHT)) return;
-	if (ey > jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::UP)) return;
-	if (ey < jy && tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::DOWN)) return;
+	if (ex > jx && tryMoveSoulBullet(index, Cave::Entity::Direction::LEFT)) return;
+	if (ex < jx && tryMoveSoulBullet(index, Cave::Entity::Direction::RIGHT)) return;
+	if (ey > jy && tryMoveSoulBullet(index, Cave::Entity::Direction::UP)) return;
+	if (ey < jy && tryMoveSoulBullet(index, Cave::Entity::Direction::DOWN)) return;
 	setEntityMoving(index, false);
+}
+
+void Cave::Map::updateBuriedSoulBullet(const int& index) {
+	using SB = Cave::Entity::SoulBullet;
+	if (!hasBuriedSoulBullet(index)) return;
+	ensureSoulBulletUnder();
+	Cave::Entity::Base& ent = m_soulBulletUnder[static_cast<size_t>(index)];
+	ent.updateAnimation();
+	// Already stepped this tick (e.g. surface→bury) — don't double-move.
+	if (ent.processed)
+		return;
+
+	if (editorIdle()) return;
+
+	// Host became Jim / walkable — surface or detonate.
+	const Cave::Entity::Type host = getEntityType(index);
+	if (Cave::Entity::isHuntTarget(host)) {
+		clearBuriedSoulBullet(index);
+		createSoulBulletExplosion(index);
+		return;
+	}
+	if (soulBulletSurfacesHere(index)) {
+		Cave::Entity::Base bullet = std::move(ent);
+		clearBuriedSoulBullet(index);
+		if (host == Cave::Entity::Type::Water
+			|| (host == Cave::Entity::Type::Elixir && isElixirSurface(index))
+			|| isPassableGate(index))
+			coverPassableGate(index);
+		caveEntities[static_cast<size_t>(index)] = std::move(bullet);
+		SB::setMode(caveEntities[static_cast<size_t>(index)], SB::MODE_CHASE);
+		SB::clearWave(caveEntities[static_cast<size_t>(index)]);
+		updateSoulBullet(index);
+		return;
+	}
+
+	// Hazards that would kill a surface bullet.
+	if (isAdjacentTo(index, Cave::Entity::Type::Landmine)
+		|| isAdjacentTo(index, Cave::Entity::Type::Lava)
+		|| isAdjacentTo(index, Cave::Entity::Type::Amoeba)) {
+		clearBuriedSoulBullet(index);
+		createSoulBulletExplosion(index);
+		return;
+	}
+	if (isAdjacentToJimlin(index) || isAdjacentTo(index, Cave::Entity::Type::Jim)) {
+		clearBuriedSoulBullet(index);
+		createSoulBulletExplosion(index);
+		return;
+	}
+
+	if (ent.isTransitioning()) return;
+
+	const int prey = nearestJimIndex(index);
+	if (prey == OUT_OF_BOUNDS_INDEX) return;
+
+	const Cave::Entity::Direction dir = findPathSoulBullet(index);
+	if (dir != Cave::Entity::Direction::NO_DIRECTION) {
+		tryMoveSoulBullet(index, dir);
+		return;
+	}
+	const int ex = index % width;
+	const int ey = index / width;
+	const int jx = prey % width;
+	const int jy = prey / width;
+	if (ex > jx && tryMoveSoulBullet(index, Cave::Entity::Direction::LEFT)) return;
+	if (ex < jx && tryMoveSoulBullet(index, Cave::Entity::Direction::RIGHT)) return;
+	if (ey > jy && tryMoveSoulBullet(index, Cave::Entity::Direction::UP)) return;
+	if (ey < jy && tryMoveSoulBullet(index, Cave::Entity::Direction::DOWN)) return;
+}
+
+void Cave::Map::updateBuriedSoulBullets() {
+	ensureSoulBulletUnder();
+	const int cellCount = width * height;
+	for (int i = 0; i < cellCount; ++i) {
+		if (!hasBuriedSoulBullet(i)) continue;
+		updateBuriedSoulBullet(i);
+	}
+	// Clear same-tick move flags so next tick can act.
+	for (int i = 0; i < cellCount; ++i) {
+		if (!hasBuriedSoulBullet(i)) continue;
+		m_soulBulletUnder[static_cast<size_t>(i)].processed = false;
+	}
 }
 
 int Cave::Map::pickZohalAboveJimGoal(const int& from) {
@@ -3935,8 +4647,14 @@ bool Cave::Map::funnelTrySuckSoul(const int& index) {
 	else if (sy > fy) dir = Cave::Entity::Direction::UP;
 	if (dir == Cave::Entity::Direction::NO_DIRECTION) return false;
 
+	using S = Cave::Entity::Soul;
 	Cave::Entity::Animation soulAnim = caveEntities[static_cast<size_t>(best)].getAnimation();
+	// Birth-cell Souls replaced surface elixir in place (no cover stash). Restore
+	// the strip when Funnel clears them so absorb does not erase the continuum.
+	const bool onBirth = S::isOnBirthCell(caveEntities[static_cast<size_t>(best)], best);
 	setEntity(best, Cave::Entity::Space());
+	if (onBirth && getEntityType(best) == Cave::Entity::Type::Space)
+		setEntity(best, Cave::Entity::Elixir());
 	caveEntities[static_cast<size_t>(best)].applyAwayTransition(dir, soulAnim);
 	funnel.applyIntoTransition(dir, soulAnim);
 	F::setMode(funnel, F::MODE_ABSORB);
@@ -4009,9 +4727,15 @@ bool Cave::Map::funnelTryWanderStep(const int& index, const Cave::Entity::Direct
 		&& !Cave::Entity::Soul::isForming(caveEntities[static_cast<size_t>(dest)])) {
 		if (getEntityTransitioning(dest) || getEntityTransitioning(index)) return false;
 
+		using S = Cave::Entity::Soul;
 		Cave::Entity::Animation soulAnim = caveEntities[static_cast<size_t>(dest)].getAnimation();
 		// Clear the Soul so the Funnel can walk onto the cell (through the Soul).
+		// Birth-cell Souls had no cover stash — restore elixir so moveEntity can
+		// log it under the Funnel like any other surface strip.
+		const bool onBirth = S::isOnBirthCell(caveEntities[static_cast<size_t>(dest)], dest);
 		setEntity(dest, Cave::Entity::Space());
+		if (onBirth && getEntityType(dest) == Cave::Entity::Type::Space)
+			setEntity(dest, Cave::Entity::Elixir());
 		if (!moveEntity(index, dir))
 			return false;
 
@@ -4785,6 +5509,7 @@ bool Cave::Map::quasarBeamCanEnter(const int& cell) const {
 	case Cave::Entity::Type::Explosion:
 	case Cave::Entity::Type::CaveGullExplosion:
 	case Cave::Entity::Type::ChaosExplosion:
+	case Cave::Entity::Type::SoulBulletExplosion:
 	case Cave::Entity::Type::SingularityExplosion:
 	case Cave::Entity::Type::PyrozoExplosion:
 	case Cave::Entity::Type::PlantExplosion:
@@ -14369,6 +15094,8 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Butterfly: return Cave::Entity::Butterfly();
 	case Cave::Entity::Type::Jelly: return Cave::Entity::Jelly();
 	case Cave::Entity::Type::Molder: return Cave::Entity::Molder();
+	case Cave::Entity::Type::Radiozo: return Cave::Entity::Radiozo();
+	case Cave::Entity::Type::HeavenGull: return Cave::Entity::HeavenGull();
 	case Cave::Entity::Type::SoulBullet: return Cave::Entity::SoulBullet();
 	case Cave::Entity::Type::Soul: return Cave::Entity::Soul();
 	case Cave::Entity::Type::Funnel: return Cave::Entity::Funnel();
@@ -16461,6 +17188,8 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
 	case Cave::Entity::Type::Molder:
+	case Cave::Entity::Type::Radiozo:
+	case Cave::Entity::Type::HeavenGull:
 	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:
@@ -17047,6 +17776,8 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::Butterfly:
 	case Cave::Entity::Type::Jelly:
 	case Cave::Entity::Type::Molder:
+	case Cave::Entity::Type::Radiozo:
+	case Cave::Entity::Type::HeavenGull:
 	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:

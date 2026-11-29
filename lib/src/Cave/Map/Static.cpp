@@ -430,9 +430,9 @@ void Cave::Map::updateTrapOpenOverlays() {
 Cave::Entity::Type Cave::Map::pickMimicForm() const {
 	using W = Cave::Entity::Well;
 	const int n = static_cast<int>(sizeof(W::SUMMON_OPTIONS) / sizeof(W::SUMMON_OPTIONS[0]));
-	int choices[64];
+	int choices[96];
 	int count = 0;
-	for (int i = 0; i < n && count < 64; ++i) {
+	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
 		if (type == Cave::Entity::Type::God
 			|| type == Cave::Entity::Type::Chaos
@@ -1245,6 +1245,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::Explosion:
 	case T::CaveGullExplosion:
 	case T::ChaosExplosion:
+	case T::SoulBulletExplosion:
 	case T::PyrozoExplosion:
 	case T::ViroExplosion:
 	case T::PlantExplosion:
@@ -1278,6 +1279,11 @@ bool Cave::Map::isWaterSurface(const int& index) const {
 	if (isWaterCell(above)) return false;
 	// Solid tile above → body water (no surface strip).
 	if (!inBounds(above)) return true;
+	// Elixir (body or exposed surface strip) above: keep full body water.
+	// Surface elixir virtual-Empty must not open a water surface here.
+	if (getEntityType(above) == Cave::Entity::Type::Elixir
+		|| isElixirSurfaceUnder(above))
+		return false;
 	if (isPassableGate(above)) return true;
 	if (hasTrait(Cave::Entity::Trait::Empty, above)) return true;
 	return isWaterLoggable(above);
@@ -1295,6 +1301,8 @@ bool Cave::Map::isElixirSurface(const int& index) const {
 	if (!inBounds(above)) return true;
 	const Cave::Entity::Type aboveType = getEntityType(above);
 	if (aboveType == Cave::Entity::Type::Elixir) return false;
+	// Open water or a water-logged occupant above: stay full body elixir.
+	if (isWaterCell(above)) return false;
 	if (aboveType == Cave::Entity::Type::Space) return true;
 	// Blast above opens the column — body elixir becomes a surface strip.
 	if (Cave::Entity::isExplosionTile(aboveType)) return true;

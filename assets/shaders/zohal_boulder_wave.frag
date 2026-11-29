@@ -1,6 +1,8 @@
 uniform sampler2D texture;
-// Zohal boulder waves (~0.2s): mode 0 = release expand-out, mode 1 = land shrink-in.
-// Kept tight to the boulder tile (~half-tile radius).
+// Center-tile waves:
+//   mode 0 = expand-out (Zohal / Funnel / Soul suck)
+//   mode 1 = shrink-in (Zohal land)
+//   mode 2 = same expand-out as mode 0, but subtler (Paragon in water)
 uniform vec2 center0;
 uniform vec2 center1;
 uniform vec2 center2;
@@ -71,11 +73,12 @@ void main()
     vec2 viewUv = vec2(ndc.x, 1.0 - ndc.y);
     vec2 world = viewCenter + (viewUv - vec2(0.5)) * viewSize;
 
-    // ~0.55 tiles from centre ? boulder footprint with tiny bleed.
+    // ~0.55 tiles from centre ? footprint with tiny bleed.
     const float maxRadius = 0.55;
     float bestRing = 0.0;
     float bestFade = 0.0;
     float bestShrink = 0.0;
+    float bestSubtle = 0.0;
     vec2 bestCenter = vec2(0.0);
     vec2 bestPush = vec2(0.0);
 
@@ -87,7 +90,13 @@ void main()
         if (age < 0.001)
             continue;
 
-        float shrinkMode = step(0.5, waveMode(i));
+        float mode = waveMode(i);
+        float subtleMode = step(1.5, mode);
+        // Shrink only for mode 1. Mode 0 and 2 both expand from centre.
+        float shrinkMode = (1.0 - subtleMode) * step(0.5, mode);
+
+        // Fade the crest as it reaches the rim so each pulse reads as a ring
+        // born at the centre and dying at the edge (loops cleanly for mode 2).
         float lifeFade = 1.0 - smoothstep(0.72, 1.0, age);
         if (lifeFade < 0.001)
             continue;
@@ -95,28 +104,53 @@ void main()
         vec2 center = waveCenter(i);
         vec2 dTiles = (world - center) / 32.0;
         float dist = length(dTiles);
-        if (dist > maxRadius + 0.12)
+        // Mode 2 (wet Paragon): cover the full sprite footprint.
+        float rMax = mix(maxRadius, 0.72, subtleMode);
+        if (dist > rMax + 0.12)
             continue;
 
-        float radius = mix(age, 1.0 - age, shrinkMode) * maxRadius;
-        float band = abs(dist - radius);
-        // Tighter crest, denser trail — more punch inside the same radius.
-        float crest = 1.0 - smoothstep(0.0, 0.22, band);
-        float trailSpan = 0.38;
-        float trailAlong = mix(radius - dist, dist - radius, shrinkMode);
-        float trail = 1.0 - smoothstep(0.0, trailSpan, max(trailAlong, 0.0));
-        float birth = mix(radius, maxRadius - radius, shrinkMode);
-        trail *= smoothstep(0.0, 0.05, birth) * 0.75;
-        crest = max(crest, trail * (1.0 - smoothstep(0.0, 0.28, band)));
-        crest *= smoothstep(0.0, 0.04, birth);
-        crest *= 1.0 - smoothstep(maxRadius - 0.06, maxRadius + 0.10, dist);
-        crest = min(crest * 1.35, 1.35);
-
-        float ring = crest * lifeFade;
+        float ring = 0.0;
         vec2 push = (dist > 0.001) ? (dTiles / dist) : vec2(0.0);
-        push *= mix(1.0, -1.0, shrinkMode);
-        if (dist < 0.02)
-            push = vec2(0.0);
+
+        if (subtleMode > 0.5) {
+            // Expanding ripple across the tile (~3.5 px between crests).
+            const float wl = 0.11;
+            float front = age * rMax;
+            float behind = max(front - dist, 0.0);
+            float phase = behind / wl * 6.2831853;
+            float wave = sin(phase);
+            // Envelope: live behind the front out to the sprite edge.
+            float envelope = (1.0 - smoothstep(front, front + 0.06, dist))
+                           * (1.0 - smoothstep(0.0, 0.55, behind))
+                           * smoothstep(0.0, 0.03, front)
+                           * (1.0 - smoothstep(rMax - 0.08, rMax + 0.10, dist));
+            ring = abs(wave) * envelope * lifeFade * 1.28;
+            // Alternate in/out push so it reads as a ripple, not a single shove.
+            push *= wave;
+            if (dist < 0.015)
+                push = vec2(0.0);
+        }
+        else {
+            // Expanding (or shrinking) circular front from the tile centre.
+            float radius = mix(age, 1.0 - age, shrinkMode) * rMax;
+            float band = abs(dist - radius);
+            // Tight crest so it reads as a ring, not a wash.
+            float crest = 1.0 - smoothstep(0.0, 0.22, band);
+            float trailSpan = 0.38;
+            float trailAlong = mix(radius - dist, dist - radius, shrinkMode);
+            float trail = 1.0 - smoothstep(0.0, trailSpan, max(trailAlong, 0.0));
+            float birth = mix(radius, rMax - radius, shrinkMode);
+            trail *= smoothstep(0.0, 0.05, birth) * 0.75;
+            crest = max(crest, trail * (1.0 - smoothstep(0.0, 0.28, band)));
+            crest *= smoothstep(0.0, 0.04, birth);
+            crest *= 1.0 - smoothstep(rMax - 0.06, rMax + 0.10, dist);
+            crest = min(crest * 1.35, 1.35);
+
+            ring = crest * lifeFade;
+            push *= mix(1.0, -1.0, shrinkMode);
+            if (dist < 0.02)
+                push = vec2(0.0);
+        }
 
         if (ring > bestRing) {
             bestRing = ring;
@@ -124,13 +158,13 @@ void main()
             bestPush = push;
             bestCenter = center;
             bestShrink = mix(0.0, age * lifeFade, shrinkMode);
+            bestSubtle = subtleMode;
         }
     }
 
     vec2 sampleUv = uv;
     if (bestShrink > 0.001) {
         vec2 dWorld = world - bestCenter;
-        // Only pull inside the boulder footprint.
         float falloff = 1.0 - smoothstep(0.35, 0.55, length(dWorld) / 32.0);
         float pull = bestShrink * 0.92 * falloff;
         vec2 sampleWorld = world - dWorld * pull;
@@ -139,7 +173,8 @@ void main()
     }
 
     if (bestRing > 0.001) {
-        float strength = mix(9.0, 12.0, step(0.001, bestShrink));
+        // Mode 2 (wet Paragon): denser ripple, a bit stronger than the soft pass.
+        float strength = mix(mix(9.0, 12.0, step(0.001, bestShrink)), 3.2, bestSubtle);
         float ax = strength / 640.0;
         float ay = strength / 480.0;
         sampleUv.x += bestPush.x * bestRing * ax;
@@ -151,8 +186,9 @@ void main()
 
     if (bestRing > 0.001 && bestFade > 0.001) {
         float amount = clamp(bestRing * mix(0.48, 0.62, step(0.001, bestShrink)), 0.0, 0.65)
-                     * bestFade;
-        color.rgb = clamp(color.rgb * mix(1.0, 1.28, amount), 0.0, 1.0);
+                     * bestFade * mix(1.0, 0.34, bestSubtle);
+        float lift = mix(1.28, 1.08, bestSubtle);
+        color.rgb = clamp(color.rgb * mix(1.0, lift, amount), 0.0, 1.0);
     }
 
     gl_FragColor = color;

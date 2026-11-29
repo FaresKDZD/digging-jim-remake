@@ -10,8 +10,8 @@ namespace Cave::Entity {
      * @class Elixir
      * @brief Pink liquid column. Body tiles stay solid; exposed surface strips are
      * passable (covered under occupants like water) and drawn as an overlay.
-     * A continuous soft pink/yellow/cyan/green wave filter is applied in Game /
-     * editor post-FX over both body and surface.
+     * Body gets the soft color wave with other cave FX. Surface strips restamp
+     * after distort waves, then receive only the elixir color-wave pass.
      */
     class Elixir : public Base {
     public:

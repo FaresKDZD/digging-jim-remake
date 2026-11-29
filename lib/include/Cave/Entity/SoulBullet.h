@@ -10,7 +10,8 @@ namespace Cave::Entity {
      * @class SoulBullet
      * @brief Projectile spawned when a Molder converts an adjacent Soul.
      * Plays the Funnel soul-suck ripple while converting, then pathfinds Jim
-     * like Tetrapus and explodes on contact.
+     * through solids/objects as an underlay (host stays on top) with a looping
+     * center-tile wave so its position stays visible. Explodes on Jim contact.
      *
      * spawnCredit = mode. dutyTicks = wave start frame (-1 none) while converting.
      */
@@ -18,7 +19,7 @@ namespace Cave::Entity {
     public:
         static constexpr int FRAME_BASE = 2392;
         static constexpr int FRAME_COUNT = 8;
-        /// @brief Same ~0.2s ripple as Funnel soul absorb.
+        /// @brief Same ~0.2s ripple as Funnel soul absorb (convert + chase loop).
         static constexpr int WAVE_FRAMES = Funnel::SOUL_WAVE_FRAMES;
 
         static constexpr int MODE_CONVERT = 0;

@@ -136,6 +136,8 @@ namespace Cave::Entity {
             case Type::Mesmer:
             case Type::Zohal:
             case Type::Molder:
+            case Type::Radiozo:
+            case Type::HeavenGull:
                 return true;
             default:
                 return false;
@@ -220,6 +222,8 @@ namespace Cave::Entity {
             { "Mesmer", Type::Mesmer },
             { "Zohal", Type::Zohal },
             { "Molder", Type::Molder },
+            { "Radiozo", Type::Radiozo },
+            { "Heaven Gull", Type::HeavenGull },
         };
 
     private:

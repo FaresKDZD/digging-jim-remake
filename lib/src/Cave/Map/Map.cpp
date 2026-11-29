@@ -56,7 +56,7 @@ void Cave::Map::load() {
 	}
 }
 
-void Cave::Map::generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells, const std::vector<Cave::PortalRecord>& portals, const std::vector<Cave::CosmicRecord>& cosmics, const std::vector<Cave::GenomRecord>& genoms, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles, const std::vector<Cave::HiveBubbleRecord>& waterUnders, const std::vector<Cave::TrapFullRecord>& trapFulls) {
+void Cave::Map::generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells, const std::vector<Cave::PortalRecord>& portals, const std::vector<Cave::CosmicRecord>& cosmics, const std::vector<Cave::GenomRecord>& genoms, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles, const std::vector<Cave::HiveBubbleRecord>& waterUnders, const std::vector<Cave::TrapFullRecord>& trapFulls, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders) {
 
 	// Reset start door location
 	m_startDoorIndex = OUT_OF_BOUNDS_INDEX;
@@ -114,6 +114,7 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 		: Cave::Entity::Cosmic::GenesisPhase::None;
 	m_cosmicUnder.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	m_cosmicOver.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
+	m_soulBulletUnder.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	m_nihilusSpaceAcc = 0;
 	const int players = m_game->mpPlayerCount();
 	const int localId = m_game->mpLocalId();
@@ -236,6 +237,21 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 			continue;
 		m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Water();
 		m_waterUnder[static_cast<size_t>(index)] = 1;
+	}
+
+	for (const auto& under : elixirSurfaceUnders) {
+		const int index = static_cast<int>(under.index);
+		if (!inBounds(index)) continue;
+		const Cave::Entity::Type top = getEntityType(index);
+		if (top == Cave::Entity::Type::Elixir || top == Cave::Entity::Type::NoType)
+			continue;
+		// Sync leftovers as Space while still carrying an elixir-under record.
+		if (top == Cave::Entity::Type::Space) {
+			caveEntities[static_cast<size_t>(index)] = Cave::Entity::Elixir();
+			continue;
+		}
+		m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Elixir();
+		m_elixirSurfaceUnder[static_cast<size_t>(index)] = 1;
 	}
 
 	m_cosmicSettings = Cave::Entity::Cosmic::Settings{};
@@ -687,6 +703,7 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 	auto oldElixirUnder = std::move(m_elixirSurfaceUnder);
 	auto oldCosmicUnder = std::move(m_cosmicUnder);
 	auto oldCosmicOver = std::move(m_cosmicOver);
+	auto oldSoulBulletUnder = std::move(m_soulBulletUnder);
 
 	caveEntities.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_loaded.assign(static_cast<size_t>(n), true);
@@ -695,6 +712,7 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 	m_elixirSurfaceUnder.assign(static_cast<size_t>(n), 0);
 	m_cosmicUnder.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_cosmicOver.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_soulBulletUnder.assign(static_cast<size_t>(n), Cave::Entity::Base());
 
 	const auto oldInBounds = [&](int idx) {
 		return idx >= 0 && idx < static_cast<int>(oldEntities.size());
@@ -720,6 +738,8 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 					m_cosmicUnder[static_cast<size_t>(dst)] = std::move(oldCosmicUnder[static_cast<size_t>(src)]);
 				if (src < static_cast<int>(oldCosmicOver.size()))
 					m_cosmicOver[static_cast<size_t>(dst)] = std::move(oldCosmicOver[static_cast<size_t>(src)]);
+				if (src < static_cast<int>(oldSoulBulletUnder.size()))
+					m_soulBulletUnder[static_cast<size_t>(dst)] = std::move(oldSoulBulletUnder[static_cast<size_t>(src)]);
 			}
 			else {
 				caveEntities[static_cast<size_t>(dst)] =
@@ -1371,6 +1391,18 @@ void Cave::Map::collectWaterUnderRecords(std::vector<Cave::HiveBubbleRecord>& ou
 	}
 }
 
+void Cave::Map::collectElixirSurfaceUnderRecords(std::vector<Cave::HiveBubbleRecord>& out) const {
+	out.clear();
+	for (int index = 0; index < width * height; ++index) {
+		if (!isElixirSurfaceUnder(index)) continue;
+		// Bare surface elixir is already in tileData — only persist covered underlays.
+		if (getEntityType(index) == Cave::Entity::Type::Elixir) continue;
+		Cave::HiveBubbleRecord rec;
+		rec.index = static_cast<uint16_t>(index);
+		out.push_back(rec);
+	}
+}
+
 void Cave::Map::collectTrapFullRecords(std::vector<Cave::TrapFullRecord>& out) const {
 	out.clear();
 	for (int index = 0; index < width * height; ++index) {
@@ -1475,6 +1507,7 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 	const bool explodedToBlast = newType == Cave::Entity::Type::Explosion
 		|| newType == Cave::Entity::Type::CaveGullExplosion
 		|| newType == Cave::Entity::Type::ChaosExplosion
+		|| newType == Cave::Entity::Type::SoulBulletExplosion
 		|| newType == Cave::Entity::Type::PyrozoExplosion
 		|| newType == Cave::Entity::Type::ViroExplosion
 		|| newType == Cave::Entity::Type::SingularityExplosion
@@ -1542,6 +1575,22 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 	if (getEntityType(index) == Cave::Entity::Type::Space) {
 		restoreCoveredWater(index);
 		restoreCoveredElixir(index);
+	}
+	// Phasing SoulBullet under this cell: blasts wipe it; open Space promotes it.
+	if (newType != Cave::Entity::Type::SoulBullet
+		&& index < static_cast<int>(m_soulBulletUnder.size())
+		&& m_soulBulletUnder[static_cast<size_t>(index)].getType()
+			== Cave::Entity::Type::SoulBullet) {
+		if (explodedToBlast) {
+			m_soulBulletUnder[static_cast<size_t>(index)] = Cave::Entity::Base();
+		}
+		else if (getEntityType(index) == Cave::Entity::Type::Space) {
+			Cave::Entity::Base bullet =
+				std::move(m_soulBulletUnder[static_cast<size_t>(index)]);
+			m_soulBulletUnder[static_cast<size_t>(index)] = Cave::Entity::Base();
+			caveEntities[index] = std::move(bullet);
+		}
+		// Else keep buried under the new solid / Jim (chase tick detonates on Jim).
 	}
 	if (dug) notifyFusion5Stimulus(index);
 	// Nebula dug by anyone (Jim / Jimlin / monster) or exploded: delay then regen.

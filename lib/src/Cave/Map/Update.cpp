@@ -11,9 +11,12 @@ std::vector<int> Cave::Map::preUpdateCaveEntities() {
 	if (!editorIdle())
 		hoistWandererCosmics();
 	ensureCosmicUnder();
+	ensureSoulBulletUnder();
 	for (int index = 0; index < width * height; ++index) {
 		if (index < static_cast<int>(m_cosmicOver.size()))
 			m_cosmicOver[static_cast<size_t>(index)].updateTransition();
+		if (index < static_cast<int>(m_soulBulletUnder.size()))
+			m_soulBulletUnder[static_cast<size_t>(index)].updateTransition();
 	}
 	if (m_TickCounter.onTick()) {
 		updateTrapOpenOverlays();
@@ -401,6 +404,7 @@ void Cave::Map::updateActiveEntity(const std::vector<int> indicies) {
 		}
 	}
 	updateOverlayCosmics();
+	updateBuriedSoulBullets();
 	// After Jim / fallables / monsters have all stepped — full 11x11 coverage.
 	updateAgentWaveKills();
 	updateQuasarBeamKills();
@@ -426,6 +430,7 @@ void Cave::Map::updateInactiveEntity(const std::vector<int> indicies) {
 		case Cave::Entity::Type::OreTransformation: updateTransientEntity(index, Cave::Entity::Diamond()); break;
 		case Cave::Entity::Type::CaveGullExplosion: updateTransientEntity(index, Cave::Entity::Diamond()); break;
 		case Cave::Entity::Type::ChaosExplosion: updateTransientEntity(index, Cave::Entity::Ruby()); break;
+		case Cave::Entity::Type::SoulBulletExplosion: updateTransientEntity(index, Cave::Entity::Paragon()); break;
 		case Cave::Entity::Type::PyrozoExplosion: updateTransientEntity(index, Cave::Entity::Pyrozo(Cave::Entity::Type::PyrozoExtinguished)); break;
 		case Cave::Entity::Type::ViroExplosion: updateTransientEntity(index, Cave::Entity::Viro()); break;
 		case Cave::Entity::Type::SingularityExplosion: updateSingularityExplosion(index); break;
@@ -530,6 +535,8 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::DetonatorUsed] = [this](int i) { updateDetonatorUsed(i); };
 
 	m_entityUpdateMap[Cave::Entity::Type::Protozo] = [this](int i) { updateProtoza(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Radiozo] = [this](int i) { updateRadiozo(i); };
+	m_entityUpdateMap[Cave::Entity::Type::HeavenGull] = [this](int i) { updateHeavenGull(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Yeti] = [this](int i) { updateYeti(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Sleeper] = [this](int i) { updateSleeper(i); };
 	m_entityUpdateMap[Cave::Entity::Type::SnowStorm] = [this](int i) { updateSnowStorm(i); };
@@ -642,6 +649,7 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::OreTransformation] = [this](int i) { updateTransientEntity(i, Cave::Entity::Diamond()); };
 	m_entityUpdateMap[Cave::Entity::Type::CaveGullExplosion] = [this](int i) { updateTransientEntity(i, Cave::Entity::Diamond()); };
 	m_entityUpdateMap[Cave::Entity::Type::ChaosExplosion] = [this](int i) { updateTransientEntity(i, Cave::Entity::Ruby()); };
+	m_entityUpdateMap[Cave::Entity::Type::SoulBulletExplosion] = [this](int i) { updateTransientEntity(i, Cave::Entity::Paragon()); };
 	m_entityUpdateMap[Cave::Entity::Type::PyrozoExplosion] = [this](int i) {
 		updateTransientEntity(i, Cave::Entity::Pyrozo(Cave::Entity::Type::PyrozoExtinguished));
 	};
@@ -1038,7 +1046,7 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 					}
 				}
 			}
-			// Molder Soul→SoulBullet convert ripple (same shader / duration as Funnel).
+			// SoulBullet convert ripple only (chase wave is buried-under-tiles only).
 			if (ent.getType() == Cave::Entity::Type::SoulBullet) {
 				using SB = Cave::Entity::SoulBullet;
 				if (SB::mode(ent) == SB::MODE_CONVERT && SB::hasWave(ent)) {
@@ -1056,6 +1064,24 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 						fx.mode = 0;
 						m_soulSuckWaveFx.push_back(fx);
 					}
+				}
+			}
+			// Wet Paragon (and forming SoulBullet→Paragon bursts): subtler center-tile distort.
+			if ((ent.getType() == Cave::Entity::Type::Paragon
+					|| ent.getType() == Cave::Entity::Type::SoulBulletExplosion)
+				&& isWaterCell(i)) {
+				using P = Cave::Entity::Paragon;
+				if (P::WATER_WAVE_FRAMES > 0) {
+					SoulSuckWaveFx fx;
+					fx.origin = slidingCenter(i, width, ent);
+					// slidingCenter is mid-tile (+16); put the ring 10px from the top.
+					fx.origin.y += P::WATER_WAVE_CENTER_FROM_TOP - 16.f;
+					fx.mode = P::WATER_WAVE_MODE;
+					fx.age = static_cast<float>(
+						static_cast<int>(globalCounter) % P::WATER_WAVE_FRAMES)
+						/ static_cast<float>(P::WATER_WAVE_FRAMES);
+					if (fx.age < 0.001f) fx.age = 0.001f;
+					m_soulSuckWaveFx.push_back(fx);
 				}
 			}
 			// Funnel soul-suck ripple (~0.2s): starts a little before absorb and
@@ -1201,6 +1227,27 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 						px, py, V::infestTexture(local)
 					});
 				}
+			}
+		}
+		// Buried SoulBullets under solids / water-logged hosts: looping chase wave.
+		// Open Water is occupied like other monsters (no bury → no chase wave).
+		{
+			using SB = Cave::Entity::SoulBullet;
+			ensureSoulBulletUnder();
+			for (int i = 0; i < width * height; ++i) {
+				if (i >= static_cast<int>(m_soulBulletUnder.size())) break;
+				Cave::Entity::Base& under = m_soulBulletUnder[static_cast<size_t>(i)];
+				if (under.getType() != Cave::Entity::Type::SoulBullet) continue;
+				if (SB::mode(under) == SB::MODE_CONVERT) continue;
+				if (SB::WAVE_FRAMES <= 0) continue;
+				SoulSuckWaveFx fx;
+				fx.origin = slidingCenter(i, width, under);
+				fx.mode = 0;
+				fx.age = static_cast<float>(
+					static_cast<int>(globalCounter) % SB::WAVE_FRAMES)
+					/ static_cast<float>(SB::WAVE_FRAMES);
+				if (fx.age < 0.001f) fx.age = 0.001f;
+				m_soulSuckWaveFx.push_back(fx);
 			}
 		}
 		// Finish shrink waves after the boulder was removed mid-effect.
@@ -1639,7 +1686,10 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 					&& isNebulaTex(cell.getPreviousTextureIndex())) {
 					pushMask(m_nebulaDraws, cellX, cellY, cell.getPreviousPosition());
 				}
-				if (cell.getType() == Cave::Entity::Type::Elixir
+				// Body / strip-under occupants get the color wave; exposed surface
+				// strips restamp after post-FX and stay out of this mask.
+				if ((cell.getType() == Cave::Entity::Type::Elixir
+						&& !isElixirSurface(index))
 					|| isElixirSurfaceUnder(index)) {
 					pushMask(m_elixirDraws, cellX, cellY, { { 0, 0 }, { 32, 32 } });
 				}
@@ -1683,10 +1733,12 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 						}
 					}
 				}
-				// Paragon / Zohal-laid boulder: hyper-neon elixir waves
-				// (frame=2 → R+B mask in elixir_wave.frag).
+				// Paragon / forming SoulBullet→Paragon burst / Zohal-laid boulder:
+				// hyper-neon elixir waves on land only (frame=2 → R+B mask).
+				// Wet Paragon uses a subtler center-tile wave instead.
 				if (!wet
 					&& (cell.getType() == Cave::Entity::Type::Paragon
+						|| cell.getType() == Cave::Entity::Type::SoulBulletExplosion
 						|| Cave::Entity::Boulder::isZohalMarked(cell))) {
 					auto pushParagon = [&](float cx, float cy) {
 						WaterDraw d;
@@ -2210,6 +2262,17 @@ void Cave::Map::drawElixirMask(sf::RenderTarget& target) const {
 	}
 }
 
+void Cave::Map::drawElixirSurfaceMask(sf::RenderTarget& target) const {
+	if (m_elixirSurfaceDraws.empty()) return;
+	sf::RectangleShape cell({ 32.f, 32.f });
+	// Soft elixir R only — surface color-wave pass after distort FX.
+	cell.setFillColor(sf::Color(255, 0, 0));
+	for (const WaterDraw& e : m_elixirSurfaceDraws) {
+		cell.setPosition({ e.x, e.y });
+		target.draw(cell);
+	}
+}
+
 
 void Cave::Map::drawWaterOverlays(sf::RenderTarget& target, sf::RenderStates states) const {
 	if (m_waterDraws.empty()) return;
@@ -2236,6 +2299,26 @@ void Cave::Map::drawLoadingOverlays(sf::RenderTarget& target) const {
 	sf::RenderStates noShader;
 	noShader.shader = nullptr;
 	m_loadingTileRenderer.render(target, noShader);
+}
+
+void Cave::Map::drawElixirSurfaceOverlays(sf::RenderTarget& target, sf::RenderStates states) const {
+	if (m_elixirSurfaceDraws.empty()) return;
+	try {
+		const sf::Texture& tiles =
+			m_game->imageManager.getTexture(Image::Texture::CaveTiles);
+		const int cols = static_cast<int>(tiles.getSize().x) / 32;
+		for (const WaterDraw& e : m_elixirSurfaceDraws) {
+			if (e.frame < 0 || cols <= 0) continue;
+			const int tx = e.frame % cols;
+			const int ty = e.frame / cols;
+			sf::Sprite surface(tiles,
+				sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
+			surface.setPosition({ e.x, e.y });
+			target.draw(surface, states);
+		}
+	}
+	catch (...) {
+	}
 }
 
 void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
@@ -2621,25 +2704,8 @@ void Cave::Map::draw(sf::RenderTarget& target, sf::RenderStates states) const {
 		catch (...) {
 		}
 	}
-	// Surface strip above freeze / monsters so the continuum covers occupants in the strip.
-	if (!m_elixirSurfaceDraws.empty()) {
-		try {
-			const sf::Texture& tiles =
-				m_game->imageManager.getTexture(Image::Texture::CaveTiles);
-			const int cols = static_cast<int>(tiles.getSize().x) / 32;
-			for (const WaterDraw& e : m_elixirSurfaceDraws) {
-				if (e.frame < 0 || cols <= 0) continue;
-				const int tx = e.frame % cols;
-				const int ty = e.frame / cols;
-				sf::Sprite surface(tiles,
-					sf::IntRect(sf::Vector2i(tx * 32, ty * 32), sf::Vector2i(32, 32)));
-				surface.setPosition({ e.x, e.y });
-				target.draw(surface, states);
-			}
-		}
-		catch (...) {
-		}
-	}
+	// Surface elixir is drawn after cave post-FX (drawElixirSurfaceOverlays) so
+	// color / distort waves do not affect the strip.
 	m_cosmicRenderer.render(target, states);
 	if (!m_gravelBreakDraws.empty()) {
 		try {

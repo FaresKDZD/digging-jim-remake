@@ -1645,6 +1645,48 @@ void Game::mainGameLoop() {
                 rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
             }
 
+            // Surface elixir above distort waves, then elixir color-wave only.
+            if (map.hasElixirSurfaceOverlays()) {
+                rt.setView(camera.view());
+                map.drawElixirSurfaceOverlays(rt, shaderManager.currentShader());
+
+                if (elixirWaveOk) {
+                    elixirMaskRt.setView(camera.view());
+                    elixirMaskRt.clear(sf::Color::Black);
+                    map.drawElixirSurfaceMask(elixirMaskRt);
+                    elixirMaskRt.display();
+
+                    {
+                        const sf::Vector2f c = camera.getCenter();
+                        const sf::Vector2f s = camera.getSize();
+                        elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                        elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                    }
+                    {
+                        const bool fixed = getGameOptions().fixedColours;
+                        elixirWaveShader.setUniform("tint", fixed
+                            ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                            : sf::Glsl::Vec3{
+                                static_cast<float>(std::clamp(getHue(), 0, 200)) / 200.f,
+                                static_cast<float>(std::clamp(getSat(), 0, 200)) / 200.f,
+                                static_cast<float>(std::clamp(getLum(), 0, 200)) / 200.f,
+                            });
+                    }
+                    elixirWaveShader.setUniform("time", fxTime);
+                    elixirWaveShader.setUniform("elixirMask", elixirMaskRt.getTexture());
+
+                    rt.display();
+                    parasiteColorRt.setView(screenView);
+                    parasiteColorRt.clear(sf::Color::Black);
+                    parasiteColorRt.draw(sf::Sprite(rt.getTexture()), &elixirWaveShader);
+                    parasiteColorRt.display();
+
+                    rt.setView(screenView);
+                    rt.clear(sf::Color::Black);
+                    rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+                }
+            }
+
             // Spawn / death / respawn loading tiles stay sharp above cave post-FX.
             if (map.hasLoadingOverlays()) {
                 rt.setView(camera.view());

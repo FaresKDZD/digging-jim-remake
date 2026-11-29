@@ -87,6 +87,9 @@ namespace Cave {
         /// @brief Cells with water covered under another entity (editor / save / sim-keep).
         std::vector<HiveBubbleRecord> waterUnders;
 
+        /// @brief Cells with surface elixir covered under another entity (editor / save / sim-keep).
+        std::vector<HiveBubbleRecord> elixirSurfaceUnders;
+
         /// @brief Full traps and their contained monster + look (editor / save / sim-keep).
         std::vector<TrapFullRecord> trapFulls;
 

@@ -1848,6 +1848,7 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 	snap.elixirSurfaceUnder = m_elixirSurfaceUnder;
 	snap.cosmicUnder = m_cosmicUnder;
 	snap.cosmicOver = m_cosmicOver;
+	snap.soulBulletUnder = m_soulBulletUnder;
 	snap.inventoryOrder = m_inventoryOrder;
 	snap.inventorySelected = m_inventorySelected;
 	snap.hollowCarried = m_hollowCarried;
@@ -1907,6 +1908,7 @@ bool Cave::Map::applyEmeraldCheckpointReload() {
 	m_elixirSurfaceUnder = snap.elixirSurfaceUnder;
 	m_cosmicUnder = snap.cosmicUnder;
 	m_cosmicOver = snap.cosmicOver;
+	m_soulBulletUnder = snap.soulBulletUnder;
 	m_inventoryOrder = snap.inventoryOrder;
 	m_inventorySelected = snap.inventorySelected;
 	m_hollowCarried = snap.hollowCarried;

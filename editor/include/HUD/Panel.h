@@ -59,43 +59,46 @@ namespace HUD::Editor {
         void pickEntityType(Cave::Entity::Type type);
 
         /// Variant palette cells after the door row. Tools menu and dropdowns use these.
-        static constexpr int PegulSlotX = 2, PegulSlotY = 20;
-        static constexpr int FusionSlotX = 0, FusionSlotY = 24;
-        static constexpr int AgentSlotX = 0, AgentSlotY = 32;
-        static constexpr int GodSlotX = 1, GodSlotY = 32;
-        static constexpr int JimlinSlotX = 2, JimlinSlotY = 32;
-        static constexpr int PuppeteerSlotX = 0, PuppeteerSlotY = 33;
-        static constexpr int SquipusSlotX = 1, SquipusSlotY = 33;
-        static constexpr int BuilditSlotX = 1, BuilditSlotY = 19;
-        static constexpr int PatrolSlotX = 0, PatrolSlotY = 34;
-        static constexpr int QuasarSlotX = 1, QuasarSlotY = 34;
-        static constexpr int SentinelSlotX = 2, SentinelSlotY = 34;
-        static constexpr int ViroSlotX = 0, ViroSlotY = 35;
-        static constexpr int ShelledSlotX = 1, ShelledSlotY = 35;
-        static constexpr int SnowSlotX = 2, SnowSlotY = 35;
-        static constexpr int SnowBoulderSlotX = 0, SnowBoulderSlotY = 36;
-        static constexpr int YetiSlotX = 1, YetiSlotY = 36;
-        static constexpr int SleeperSlotX = 2, SleeperSlotY = 36;
-        static constexpr int SnowStormSlotX = 0, SnowStormSlotY = 37;
-        static constexpr int NebulaSlotX = 1, NebulaSlotY = 37;
-        static constexpr int ElixirSlotX = 2, ElixirSlotY = 37;
-        static constexpr int SoulSlotX = 0, SoulSlotY = 38;
-        static constexpr int FunnelSlotX = 1, FunnelSlotY = 38;
-        static constexpr int MesmerSlotX = 2, MesmerSlotY = 38;
-        static constexpr int ParagonSlotX = 0, ParagonSlotY = 39;
-        static constexpr int ZohalSlotX = 1, ZohalSlotY = 39;
-        static constexpr int SandSlotX = 2, SandSlotY = 39;
-        static constexpr int GateSlotX = 0, GateSlotY = 17;
-        static constexpr int JimlinBlockSlotX = 1, JimlinBlockSlotY = 17;
-        static constexpr int JimlinShipSlotX = 2, JimlinShipSlotY = 17;
+        static constexpr int PegulSlotX = 2, PegulSlotY = 22;
+        static constexpr int FusionSlotX = 0, FusionSlotY = 26;
+        static constexpr int AgentSlotX = 0, AgentSlotY = 40;
+        static constexpr int GodSlotX = 1, GodSlotY = 40;
+        static constexpr int JimlinSlotX = 2, JimlinSlotY = 40;
+        static constexpr int PuppeteerSlotX = 0, PuppeteerSlotY = 34;
+        static constexpr int SquipusSlotX = 1, SquipusSlotY = 34;
+        static constexpr int BuilditSlotX = 1, BuilditSlotY = 21;
+        static constexpr int PatrolSlotX = 0, PatrolSlotY = 35;
+        static constexpr int QuasarSlotX = 1, QuasarSlotY = 35;
+        static constexpr int SentinelSlotX = 2, SentinelSlotY = 35;
+        static constexpr int ViroSlotX = 0, ViroSlotY = 36;
+        static constexpr int ShelledSlotX = 1, ShelledSlotY = 36;
+        static constexpr int SnowSlotX = 2, SnowSlotY = 11;
+        static constexpr int SnowBoulderSlotX = 0, SnowBoulderSlotY = 14;
+        static constexpr int YetiSlotX = 2, YetiSlotY = 36;
+        static constexpr int SleeperSlotX = 0, SleeperSlotY = 37;
+        static constexpr int SnowStormSlotX = 1, SnowStormSlotY = 37;
+        static constexpr int NebulaSlotX = 0, NebulaSlotY = 12;
+        static constexpr int ElixirSlotX = 2, ElixirSlotY = 12;
+        static constexpr int SoulSlotX = 2, SoulSlotY = 37;
+        static constexpr int FunnelSlotX = 0, FunnelSlotY = 39;
+        static constexpr int MesmerSlotX = 2, MesmerSlotY = 39;
+        static constexpr int ParagonSlotX = 2, ParagonSlotY = 14;
+        static constexpr int ZohalSlotX = 2, ZohalSlotY = 38;
+        static constexpr int SandSlotX = 0, SandSlotY = 10;
+        static constexpr int MolderSlotX = 1, MolderSlotY = 39;
+        static constexpr int RadiozoSlotX = 0, RadiozoSlotY = 38;
+        static constexpr int HeavenGullSlotX = 1, HeavenGullSlotY = 38;
+        static constexpr int GateSlotX = 0, GateSlotY = 19;
+        static constexpr int JimlinBlockSlotX = 1, JimlinBlockSlotY = 19;
+        static constexpr int JimlinShipSlotX = 2, JimlinShipSlotY = 19;
         static constexpr int SpaceSlotX = 0, SpaceSlotY = 0;
         static constexpr int DirtSlotX = 1, DirtSlotY = 0;
-        static constexpr int MossSlotX = 0, MossSlotY = 11;
-        static constexpr int PyrozoSlotX = 0, PyrozoSlotY = 25;
-        static constexpr int GenomSlotX = 2, GenomSlotY = 29;
-        static constexpr int HiveMatriarchSlotX = 1, HiveMatriarchSlotY = 30;
-        static constexpr int HiveWallSlotX = 2, HiveWallSlotY = 30;
-        static constexpr int FishSlotX = 0, FishSlotY = 31;
+        static constexpr int MossSlotX = 1, MossSlotY = 11;
+        static constexpr int PyrozoSlotX = 0, PyrozoSlotY = 27;
+        static constexpr int GenomSlotX = 2, GenomSlotY = 31;
+        static constexpr int HiveMatriarchSlotX = 1, HiveMatriarchSlotY = 32;
+        static constexpr int HiveWallSlotX = 2, HiveWallSlotY = 32;
+        static constexpr int FishSlotX = 0, FishSlotY = 33;
 
         /// @brief True if this palette cell is the shared Pegul slot.
         bool isPegulSlot(const int& x, const int& y) const;
@@ -132,6 +135,15 @@ namespace HUD::Editor {
 
         /// @brief Switch the God palette slot to God or Chaos and select it.
         void setGodType(Cave::Entity::Type type);
+
+        /// @brief True if this palette cell is the shared Soul/Soul Bullet slot.
+        bool isSoulSlot(const int& x, const int& y) const;
+
+        /// @brief Current Soul-slot monster painted by the shared palette cell.
+        Cave::Entity::Type getSoulType() const { return m_soulType; }
+
+        /// @brief Switch the Soul palette slot to Soul or Soul Bullet and select it.
+        void setSoulType(Cave::Entity::Type type);
 
         /// @brief True if this palette cell is the Dirt slot.
         bool isDirtSlot(const int& x, const int& y) const;
@@ -411,6 +423,7 @@ namespace HUD::Editor {
         Cave::Entity::Type        m_fusionType   = Cave::Entity::Type::Fusion1;
         Cave::Entity::Type        m_pyrozoType   = Cave::Entity::Type::Pyrozo;
         Cave::Entity::Type        m_godType      = Cave::Entity::Type::God;
+        Cave::Entity::Type        m_soulType     = Cave::Entity::Type::Soul;
         Cave::Entity::Type        m_dirtType     = Cave::Entity::Type::Dirt;
         Cave::Entity::Type        m_mossType     = Cave::Entity::Type::Moss;
         Cave::Entity::Type        m_jimlinType   = Cave::Entity::Type::Jimlin1;

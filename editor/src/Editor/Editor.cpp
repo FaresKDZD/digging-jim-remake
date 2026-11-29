@@ -565,6 +565,8 @@ static char entityTypeToTile(Cave::Entity::Type type)
     case Cave::Entity::Type::Sand:                return 179;
     case Cave::Entity::Type::Molder:              return 180;
     case Cave::Entity::Type::SoulBullet:          return 181;
+    case Cave::Entity::Type::Radiozo:             return 182;
+    case Cave::Entity::Type::HeavenGull:          return 183;
     default:                                      return 0;
     }
 }
@@ -641,6 +643,7 @@ void Editor::copyLevel(const Cave::Map& map)
     map.collectGenomRecords(m_clipboardGenoms);
     map.collectHiveBubbleRecords(m_clipboardHiveBubbles);
     map.collectWaterUnderRecords(m_clipboardWaterUnders);
+    map.collectElixirSurfaceUnderRecords(m_clipboardElixirSurfaceUnders);
     map.collectTrapFullRecords(m_clipboardTrapFulls);
 }
 
@@ -652,7 +655,7 @@ void Editor::pasteLevel(Cave::Map& map)
         || m_clipboardTileData.size() != (size_t)(p.width * p.height))
         return;
     game.setCaveProperties(p);
-    map.generateMap(&p, m_clipboardTileData, m_clipboardWells, m_clipboardPortals, m_clipboardCosmics, m_clipboardGenoms, m_clipboardHiveBubbles, m_clipboardWaterUnders, m_clipboardTrapFulls);
+    map.generateMap(&p, m_clipboardTileData, m_clipboardWells, m_clipboardPortals, m_clipboardCosmics, m_clipboardGenoms, m_clipboardHiveBubbles, m_clipboardWaterUnders, m_clipboardTrapFulls, m_clipboardElixirSurfaceUnders);
     map.setEditorMode();
     m_isDirty = true;
 }
@@ -840,6 +843,7 @@ void Editor::syncCurrentCave(Cave::Map& map, Cave::File& loadedFile, int current
     map.collectGenomRecords(cave.genoms);
     map.collectHiveBubbleRecords(cave.hiveBubbles);
     map.collectWaterUnderRecords(cave.waterUnders);
+    map.collectElixirSurfaceUnderRecords(cave.elixirSurfaceUnders);
     map.collectTrapFullRecords(cave.trapFulls);
 }
 
@@ -862,7 +866,7 @@ void Editor::insertLevel(Cave::Map& map, Cave::File& loadedFile, int& currentCav
 
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
-    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls);
+    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
     map.setEditorMode();
 }
 
@@ -1000,7 +1004,7 @@ void Editor::deleteLevel(Cave::Map& map, Cave::File& loadedFile, int& currentCav
 
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
-    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls);
+    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
     map.setEditorMode();
 }
 
@@ -1082,7 +1086,7 @@ void Editor::applyEditorSnapshot(const EditorSnapshot& snap, Cave::Map& map, Cav
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
     auto p = game.getCaveProperties();
-    map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls);
+    map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
     map.setEditorMode();
 
     const bool sameLayout = prevCave == currentCaveIndex && prevW == map.width && prevH == map.height;
@@ -1146,7 +1150,7 @@ void Editor::stopSimulate(Cave::Map& map, Cave::File& loadedFile, int& currentCa
             const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
             game.setCaveProperties(cave.properties);
             auto p = game.getCaveProperties();
-            map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls);
+            map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
         }
         map.setEditorMode();
         return;
@@ -2118,6 +2122,47 @@ bool Editor::run()
             }
         }
 
+        // Surface elixir above distort waves, then elixir color-wave only.
+        if (map.hasElixirSurfaceOverlays()) {
+            sf::RenderTexture& holdRt = fromScene ? caveSceneRt : waterFxRt;
+            holdRt.setView(worldView);
+            map.drawElixirSurfaceOverlays(holdRt, shaderManager.currentShader());
+            holdRt.display();
+            caveTex = &holdRt.getTexture();
+
+            if (elixirWaveOk) {
+                elixirMaskRt.setView(worldView);
+                elixirMaskRt.clear(sf::Color::Black);
+                map.drawElixirSurfaceMask(elixirMaskRt);
+                elixirMaskRt.display();
+
+                const sf::Vector2f c = caveCamera.getCenter();
+                const sf::Vector2f s = caveCamera.getSize();
+                elixirWaveShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                elixirWaveShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                {
+                    const bool fixed = game.getGameOptions().fixedColours;
+                    elixirWaveShader.setUniform("tint", fixed
+                        ? sf::Glsl::Vec3{ 0.5f, 0.5f, 0.5f }
+                        : sf::Glsl::Vec3{
+                            static_cast<float>(std::clamp(game.getHue(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(game.getSat(), 0, 200)) / 200.f,
+                            static_cast<float>(std::clamp(game.getLum(), 0, 200)) / 200.f,
+                        });
+                }
+                elixirWaveShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+                elixirWaveShader.setUniform("elixirMask", elixirMaskRt.getTexture());
+
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                destRt.draw(sf::Sprite(*caveTex), &elixirWaveShader);
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
         sf::Sprite caveSpr(*caveTex);
         caveSpr.setPosition({ 0.f, TOOLBAR_H });
         const sf::View prev = target.getView();
@@ -2269,6 +2314,7 @@ bool Editor::run()
     bool         openFusionPicker = false;
     bool         openPyrozoPicker = false;
     bool         openGodPicker    = false;
+    bool         openSoulPicker   = false;
     bool         openJimlinPicker = false;
     bool         openGatePicker   = false;
     bool         openJimlinBlockPicker = false;
@@ -2402,6 +2448,8 @@ bool Editor::run()
                                     openPyrozoPicker = true;
                                 else if (Cave::Entity::isGodVariant(editorPanel.getSelectedType()))
                                     openGodPicker = true;
+                                else if (Cave::Entity::isSoulVariant(editorPanel.getSelectedType()))
+                                    openSoulPicker = true;
                                 else if (Cave::Entity::isJimlin(editorPanel.getSelectedType()))
                                     openJimlinPicker = true;
                                 else if (Cave::Entity::isGateVariant(editorPanel.getSelectedType()))
@@ -2968,6 +3016,25 @@ bool Editor::run()
                     const bool selected = editorPanel.getGodType() == variant.type;
                     if (ImGui::MenuItem(variant.label, nullptr, selected))
                         editorPanel.setGodType(variant.type);
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        {
+            if (openSoulPicker)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##soul_variant");
+                openSoulPicker = false;
+            }
+            if (ImGui::BeginPopup("##soul_variant"))
+            {
+                for (const auto& variant : Cave::Entity::Soul::VARIANTS)
+                {
+                    const bool selected = editorPanel.getSoulType() == variant.type;
+                    if (ImGui::MenuItem(variant.label, nullptr, selected))
+                        editorPanel.setSoulType(variant.type);
                 }
                 ImGui::EndPopup();
             }
@@ -3791,7 +3858,7 @@ bool Editor::run()
             game.setCaveProperties(caveData.properties);
             originalProps = caveData.properties;
             auto p = game.getCaveProperties();
-            map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls);
+            map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders);
             map.setEditorMode();
             syncCaveBounds();
             caveCamera.setCentre(sf::Vector2f(caveCamera.getSize().x / 2.f, caveCamera.getSize().y / 2.f));
@@ -3874,7 +3941,7 @@ bool Editor::run()
                         game.setCaveProperties(caveData.properties);
                         originalProps = caveData.properties;
                         auto p = game.getCaveProperties();
-                        map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls);
+                        map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders);
                         map.setEditorMode();
                         syncCaveBounds();
                         caveCamera.setCentre(sf::Vector2f(caveCamera.getSize().x / 2.f, caveCamera.getSize().y / 2.f));
@@ -4182,6 +4249,7 @@ bool Editor::run()
                     std::vector<Cave::GenomRecord> newGenoms;
                     std::vector<Cave::HiveBubbleRecord> newHiveBubbles;
                     std::vector<Cave::HiveBubbleRecord> newWaterUnders;
+                    std::vector<Cave::HiveBubbleRecord> newElixirSurfaceUnders;
                     std::vector<Cave::TrapFullRecord> newTrapFulls;
                     for (int cy = 0; cy < copyH; cy++) {
                         for (int cx = 0; cx < copyW; cx++) {
@@ -4238,10 +4306,16 @@ bool Editor::run()
                                 rec.index = static_cast<uint16_t>(dstIdx);
                                 newWaterUnders.push_back(rec);
                             }
+                            if (map.isElixirSurfaceUnder(srcIdx)
+                                && map.caveEntities[srcIdx].getType() != Cave::Entity::Type::Elixir) {
+                                Cave::HiveBubbleRecord rec;
+                                rec.index = static_cast<uint16_t>(dstIdx);
+                                newElixirSurfaceUnders.push_back(rec);
+                            }
                         }
                     }
 
-                    map.generateMap(&p, newTiles, newWells, newPortals, newCosmics, newGenoms, newHiveBubbles, newWaterUnders, newTrapFulls);
+                    map.generateMap(&p, newTiles, newWells, newPortals, newCosmics, newGenoms, newHiveBubbles, newWaterUnders, newTrapFulls, newElixirSurfaceUnders);
                     map.setEditorMode();
                     syncCaveBounds();
                 }

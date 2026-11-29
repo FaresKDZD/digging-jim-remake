@@ -421,6 +421,7 @@ private:
     std::vector<Cave::GenomRecord> m_clipboardGenoms;
     std::vector<Cave::HiveBubbleRecord> m_clipboardHiveBubbles;
     std::vector<Cave::HiveBubbleRecord> m_clipboardWaterUnders;
+    std::vector<Cave::HiveBubbleRecord> m_clipboardElixirSurfaceUnders;
     std::vector<Cave::TrapFullRecord> m_clipboardTrapFulls;
     Cave::Properties m_clipboardProperties{};
 
