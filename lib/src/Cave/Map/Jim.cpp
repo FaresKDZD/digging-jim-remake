@@ -321,7 +321,7 @@ void Cave::Map::killPlayerAt(const int& index) {
 
 void Cave::Map::noteJimMagmaDig() {
 	using J = Cave::Entity::Jim;
-	// Collect-dig has no into-slide â€” keep heating for one dig-tick (~8 frames).
+	// Collect-dig has no into-slide — keep heating for one dig-tick (~8 frames).
 	m_jimMagmaForcedHeatFrames = std::max(m_jimMagmaForcedHeatFrames, J::MAGMA_FIRE_ANIM_DIV);
 }
 
@@ -370,7 +370,7 @@ void Cave::Map::updateJimMagmaOverheat() {
 		}
 	}
 	else {
-		// No Jim to kill â€” just cool leftover heat.
+		// No Jim to kill — just cool leftover heat.
 		if (m_jimMagmaHeat > 0)
 			m_jimMagmaHeat = std::max(0, m_jimMagmaHeat - J::MAGMA_HEAT_COOL_RATE);
 		m_jimMagmaFireDrawFrame = -1;
@@ -450,7 +450,7 @@ void Cave::Map::updateJimlinClimate() {
 		return;
 	}
 
-	// Collect live jimlin cells first (not in ships â€” ship occupants skip dig FX).
+	// Collect live jimlin cells first (not in ships — ship occupants skip dig FX).
 	std::vector<int> jimlins;
 	jimlins.reserve(16);
 	for (int i = 0; i < width * height; ++i) {
@@ -787,7 +787,7 @@ bool Cave::Map::isImpactFreezeImmune(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Yeti:
 	case Cave::Entity::Type::Sleeper:
 	case Cave::Entity::Type::SnowStorm:
-	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Angel:
 	case Cave::Entity::Type::Chaos:
 	case Cave::Entity::Type::Charger:
 	case Cave::Entity::Type::ChargerBody:
@@ -833,7 +833,7 @@ void Cave::Map::updateImpactFreeze() {
 			convertTerrainUnderSnowStormWave(z, growR);
 			z.lastGrowRadius = growR;
 		}
-		// Boulders can roll in after expand â€” convert every frame while frost is active.
+		// Boulders can roll in after expand — convert every frame while frost is active.
 		convertBouldersUnderSnowStormFreeze(z);
 		z.age++;
 	}
@@ -846,11 +846,11 @@ void Cave::Map::updateImpactFreeze() {
 
 	const int zonePair = (static_cast<int>(globalCounter) / J::FREEZE_OVERLAY_ANIM_DIV) % 2;
 
-	// Newest zone wins on overlap â€” walk zones newestâ†’oldest and skip cells already drawn.
+	// Newest zone wins on overlap — walk zones newest?oldest and skip cells already drawn.
 	std::vector<char> frostDrawn(static_cast<size_t>(width * height), 0);
 	std::vector<char> overdrawDrawn(static_cast<size_t>(width * height), 0);
 
-	// Ground frost only on Space/Water â€” never on terrain (incl. Snow the storm
+	// Ground frost only on Space/Water — never on terrain (incl. Snow the storm
 	// just created). Fallables/monsters still keep frost under them and overdraw.
 	bool jimInZone = false;
 	std::vector<char> jimlinInZone(static_cast<size_t>(width * height), 0);
@@ -871,13 +871,13 @@ void Cave::Map::updateImpactFreeze() {
 				const bool frostFallable = isFallableEntity(cell);
 				// Yeti/Sleeper path: frost under the occupant, then redraw them on top.
 				// Include freeze-immune types that are not isMonster (Soul) and keep
-				// God/Chaos/Charger/FunnelCrazed on the same underlay+overdraw path.
+				// Angel/Chaos/Charger/FunnelCrazed on the same underlay+overdraw path.
 				const bool frostOccupant =
 					isImpactFreezeImmune(type)
 					|| (Cave::Entity::isMonster(type)
 						&& type != Cave::Entity::Type::Coral
 						&& type != Cave::Entity::Type::CoralBud);
-				// Surface elixir is passable like water â€” show frost under the strip overlay.
+				// Surface elixir is passable like water — show frost under the strip overlay.
 				const bool frostElixirSurface =
 					(type == Cave::Entity::Type::Elixir && isElixirSurface(cell))
 					|| isElixirSurfaceUnder(cell);
@@ -892,7 +892,7 @@ void Cave::Map::updateImpactFreeze() {
 					WaterDraw frost;
 					frost.x = static_cast<float>(x * 32);
 					frost.y = static_cast<float>(y * 32);
-					frost.frame = zonePair; // frames 0â€“1
+					frost.frame = zonePair; // frames 0–1
 					m_impactFreezeZoneDraws.push_back(frost);
 				}
 				if ((frostFallable || frostOccupant)
@@ -1132,7 +1132,7 @@ bool Cave::Map::advanceBreathMeter(BreathMeter& meter, bool breathable) {
 			meter.timer--;
 
 		if (meter.timer <= 0) {
-			// Already on the 10th frame after its final 0.125s hold â€” drown.
+			// Already on the 10th frame after its final 0.125s hold — drown.
 			if (meter.drawFrame >= J::BREATH_OVERLAY_COUNT - 1)
 				return true;
 			meter.drawFrame++;
@@ -1396,7 +1396,7 @@ bool Cave::Map::handleJimDigGravel(const int& index, const int& inFront, const C
 
 	m_traversingDirt = true;
 	if (collectMode) {
-		// Space dig: clear in place like dirt â€” Jim stays put (last overlay frame next tick).
+		// Space dig: clear in place like dirt — Jim stays put (last overlay frame next tick).
 		m_gravelClearPending.push_back(inFront);
 		return true;
 	}
@@ -1548,7 +1548,7 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 	bool macowCooked = getEntityType(inFront) == Cave::Entity::Type::MacowEggCooked;
 	bool trapEmpty = getEntityType(inFront) == Cave::Entity::Type::TrapEmpty;
 	bool trapFull = getEntityType(inFront) == Cave::Entity::Type::TrapFull;
-	// Buildit is space-click only â€” walking into it does nothing.
+	// Buildit is space-click only — walking into it does nothing.
 	if (!collectMode && buildit) {
 		(facing == Cave::Entity::Facing::NEUTRAL) ? setJimMoveAmination(index) : setJimPushAmination(index);
 		return true;
@@ -1653,7 +1653,7 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 			else if (tryPlaceSelectedInventory(inFront)) {
 				return true;
 			}
-			// Spacebar collect digs dirt / clears empties â€” never erase bare water
+			// Spacebar collect digs dirt / clears empties — never erase bare water
 			// or surface elixir (body elixir is not Empty, so it never reaches here).
 			else if (getEntityType(inFront) == Cave::Entity::Type::Water
 				|| (getEntityType(inFront) == Cave::Entity::Type::Elixir
@@ -1744,7 +1744,7 @@ bool Cave::Map::handleJimTraverse(const int& index, const int& inFront, const bo
 		else if (digging) {
 			m_traversingDirt = true;
 			// Into-slide onto magma/snow advances overheat/freeze every render frame.
-			// Jim occupies the cell â€” 1s empty delay starts once he leaves.
+			// Jim occupies the cell — 1s empty delay starts once he leaves.
 			if (frontType == Cave::Entity::Type::Nebula
 				|| frontType == Cave::Entity::Type::NebulaRegen)
 				scheduleNebulaRegen(inFront);
@@ -1899,7 +1899,7 @@ void Cave::Map::saveEmeraldCheckpoint(const int& cell) {
 
 bool Cave::Map::applyEmeraldCheckpointReload() {
 	if (!m_emeraldCheckpoint.active) return false;
-	// Copy â€” keep the latest checkpoint armed for subsequent deaths.
+	// Copy — keep the latest checkpoint armed for subsequent deaths.
 	const EmeraldCheckpoint snap = m_emeraldCheckpoint;
 
 	caveEntities = snap.entities;
@@ -1957,11 +1957,11 @@ bool Cave::Map::applyEmeraldCheckpointReload() {
 		}
 	}
 
-	// CaveLoad already wiped collected/time â€” restore progress from the emerald snap.
+	// CaveLoad already wiped collected/time — restore progress from the emerald snap.
 	m_game->setCollected(snap.collected);
 	m_game->setScore(snap.score);
 	m_game->setTimeTicks(snap.timeTicks);
-	// Spinels taken after the emerald (or earlier) must stay gone â€” lives already granted.
+	// Spinels taken after the emerald (or earlier) must stay gone — lives already granted.
 	purgeCollectedSpinels();
 	m_agentAggroIndices.clear();
 	m_quasarBeamSoundIndices.clear();
@@ -1985,7 +1985,7 @@ bool Cave::Map::applyEmeraldCheckpointReload() {
 }
 
 void Cave::Map::notifyPlayerKilled() {
-	// Always Fail â†’ End cover â†’ CaveLoad (life--). Emerald restore happens on reload.
+	// Always Fail ? End cover ? CaveLoad (life--). Emerald restore happens on reload.
 	m_game->sendSignal(GameSignal::CaveFail);
 	m_state = Cave::State::Fail;
 }

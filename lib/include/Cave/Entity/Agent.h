@@ -11,7 +11,7 @@ namespace Cave::Entity {
      * @brief Cave Gull wanderer that cycles calm / aggro every 5s. Aggro stops,
      * plays watch, then holds the last frame. After a 0.5s grace, an expanding
      * square distortion sweeps an 11x11 around it and movers in that box explode
-     * (except God / Chaos / Charger). Watch plays in reverse when returning to calm.
+     * (except Angel / Chaos / Charger). Watch plays in reverse when returning to calm.
      *
      * spawnCredit = mode, extra = phase timer ticks.
      */
@@ -59,7 +59,7 @@ namespace Cave::Entity {
         }
 
         static bool waveImmune(Type type) {
-            return type == Type::God
+            return type == Type::Angel
                 || type == Type::Chaos
                 || type == Type::Charger
                 || type == Type::ChargerBody;

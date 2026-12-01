@@ -65,6 +65,22 @@ vec3 applyCaveFilter(vec3 rgb) {
     return hsl2rgb(hsl);
 }
 
+// Diamond sprites only: same sat/lum as the cave filter, but absolute hue shift
+// so blue (the global pivot) still moves with tint.x. Identity at tint.x == 0.5.
+// Flagged by vertex alpha ~200/255 from TileRenderer.
+vec3 applyDiamondCaveFilter(vec3 rgb) {
+    vec3 hsl = rgb2hsl(rgb);
+
+    float lumLinear = hsl.z + (1.0 - hsl.z + hsl.y) * (tint.z - 0.5) / 3.0;
+    float lumLimit = hsl.z + (1.0 - hsl.z) * (1.0 - hsl.y) * tint.z * 1.0 / 3.0;
+
+    hsl.x = mod(hsl.x + (tint.x - 0.5) * 2.0 + 1.0, 1.0);
+    hsl.y = min(hsl.y * tint.y * 2.0, 1.0);
+    hsl.z = min(max(lumLinear, 0.0), lumLimit);
+
+    return hsl2rgb(hsl);
+}
+
 void main()
 {
     vec4 texColor = texture2D(texture, gl_TexCoord[0].xy);
@@ -83,9 +99,10 @@ void main()
         coloured = mix(src, coloured, tintAmt);
     }
 
-    // Jim pyrobe / ruby buff used alpha in (0, 0.5) historically; keep multiply
-    // semantics for that band (already applied above) then cave-filter the result.
-    vec3 outc = applyCaveFilter(coloured);
+    // Vertex alpha ~0.78 (200/255): diamond / ore / ore-melt / diamond-form sprites.
+    vec3 outc = (gl_Color.a > 0.70 && gl_Color.a < 0.90)
+        ? applyDiamondCaveFilter(coloured)
+        : applyCaveFilter(coloured);
 
     gl_FragColor = vec4(outc, texColor.a);
 }

@@ -10,7 +10,7 @@ namespace Cave::Entity {
      * @class Puppeteer
      * @brief Cave-Gull wanderer that every 5s enters a 10s possess mode: stops,
      * applies a per-tile wave distortion, and forces up to 10 monsters to hunt Jim.
-     * Cannot possess God / Chaos / Puppeteer / Worm / Puffer / Charger / Mole / Compressor.
+     * Cannot possess Angel / Chaos / Puppeteer / Worm / Puffer / Charger / Mole / Compressor.
      *
      * spawnCredit = mode, extra = phase timer ticks.
      * Base::puppeteerAura / puppeteerOwner carry possess state (moves with entity).
@@ -79,7 +79,7 @@ namespace Cave::Entity {
         static bool canPossess(Type type) {
             if (!isMonster(type)) return false;
             switch (type) {
-            case Type::God:
+            case Type::Angel:
             case Type::Chaos:
             case Type::Puppeteer:
             case Type::Worm:

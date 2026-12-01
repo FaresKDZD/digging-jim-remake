@@ -41,6 +41,9 @@ namespace Sound {
         /// @brief Fallable object (except diamond) lands.
         Land,
 
+        /// @brief Sand lands.
+        SandLand,
+
         /// @brief Magic wall active sound.
         MagicWall,
 
@@ -99,7 +102,13 @@ namespace Sound {
         Plant,
 
         /// @brief Underwater explosion / bubble burst.
-        Bubbles
+        Bubbles,
+
+        /// @brief Soul forming from elixir surface.
+        Soul,
+
+        /// @brief Funnel soul absorb / Molder soul→bullet convert.
+        SoulDeform
     };
 
 }

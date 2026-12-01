@@ -738,7 +738,7 @@ bool Cave::Map::jimlinThreatCanEnter(const int& threat, const int& cell) const {
 		return threatType == Cave::Entity::Type::Chaos;
 	if (isMonsterWalkable(cell)) return true;
 	if (Cave::Entity::isJimlin(cellType)) return true;
-	if ((threatType == Cave::Entity::Type::God || threatType == Cave::Entity::Type::Chaos)
+	if ((threatType == Cave::Entity::Type::Angel || threatType == Cave::Entity::Type::Chaos)
 		&& Cave::Entity::isDirtLike(cellType))
 		return true;
 	if (threatType == Cave::Entity::Type::Chaos

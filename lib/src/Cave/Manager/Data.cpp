@@ -51,7 +51,7 @@ Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 	case 49: return Cave::Entity::Portal();
 	case 50: return Cave::Entity::Mole();
 	case 51: return Cave::Entity::Fan();
-	case 52: return Cave::Entity::God();
+	case 52: return Cave::Entity::Angel();
 	case 53: return Cave::Entity::Charger();
 	case 54: return Cave::Entity::Well();
 	case 55: return Cave::Entity::Chum();
@@ -263,7 +263,7 @@ unsigned char Cave::Data::getTileId(Cave::Entity::Type type) {
 	case T::Portal: return 49;
 	case T::Mole: return 50;
 	case T::Fan: return 51;
-	case T::God: return 52;
+	case T::Angel: return 52;
 	case T::Charger:
 	case T::ChargerBody: return 53;
 	case T::Well: return 54;

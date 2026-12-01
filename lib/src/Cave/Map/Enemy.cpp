@@ -363,6 +363,8 @@ bool Cave::Map::warpHeavenGull(const int& index, const int& dest) {
 	landed.extra = 0;
 	landed.setAnimation(H::teleportAnimation(true));
 	setEntityMoving(dest, false);
+	if (m_game)
+		m_game->soundManager.play(Sound::Effect::Haze);
 	return true;
 }
 
@@ -426,6 +428,8 @@ void Cave::Map::updateHeavenGull(const int& index) {
 			H::setMode(gull, H::MODE_TELEPORT_OUT);
 			setEntityAnimation(index, H::teleportAnimation(false));
 			setEntityMoving(index, false);
+			if (m_game)
+				m_game->soundManager.play(Sound::Effect::Haze);
 			return;
 		}
 		H::setCooldown(caveEntities[static_cast<size_t>(index)], H::TELEPORT_COOLDOWN);
@@ -3877,6 +3881,8 @@ void Cave::Map::updateMolder(const int& index) {
 		SB::setMode(bullet, SB::MODE_CONVERT);
 		SB::setWaveStart(bullet, static_cast<int>(globalCounter));
 		setEntityMoving(soul, false);
+		if (m_game)
+			m_game->soundManager.play(Sound::Effect::SoulDeform);
 
 		if (onBirth) {
 			if (static_cast<int>(m_coveredGate.size()) != width * height)
@@ -4663,6 +4669,8 @@ bool Cave::Map::funnelTrySuckSoul(const int& index) {
 	F::setSoulWaveStart(funnel,
 		static_cast<int>(globalCounter) + F::SOUL_SLIDE_FRAMES - F::SOUL_WAVE_FRAMES);
 	setEntityMoving(index, false);
+	if (m_game)
+		m_game->soundManager.play(Sound::Effect::SoulDeform);
 	return true;
 }
 
@@ -4747,6 +4755,8 @@ bool Cave::Map::funnelTryWanderStep(const int& index, const Cave::Entity::Direct
 		F::setSoulWaveStart(funnel,
 			static_cast<int>(globalCounter) + F::SOUL_SLIDE_FRAMES - F::SOUL_WAVE_FRAMES);
 		setEntityMoving(dest, false);
+		if (m_game)
+			m_game->soundManager.play(Sound::Effect::SoulDeform);
 		return true;
 	}
 
@@ -5116,6 +5126,8 @@ void Cave::Map::updateElixirSoulSpawns() {
 		// anim; leaving the birth cell restores surface elixir there.
 		setEntity(i, S(true));
 		caveEntities[static_cast<size_t>(i)].homeIndex = i;
+		if (m_game)
+			m_game->soundManager.play(Sound::Effect::Soul);
 	}
 }
 
@@ -5870,7 +5882,7 @@ bool Cave::Map::isViroInfectable(Cave::Entity::Type type) const {
 	if (type == Cave::Entity::Type::Viro) return false;
 	if (!Cave::Entity::isMonster(type)) return false;
 	switch (type) {
-	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Angel:
 	case Cave::Entity::Type::Chaos:
 	case Cave::Entity::Type::Predator:
 	case Cave::Entity::Type::WormBody:
@@ -5886,6 +5898,12 @@ bool Cave::Map::isViroInfectable(Cave::Entity::Type type) const {
 	}
 }
 
+bool Cave::Map::isViroPreyProtected(const int& cell) const {
+	if (!inBounds(cell)) return true;
+	if (isHiveBubbled(cell)) return true;
+	return Cave::Entity::Sentinel::hasBubble(caveEntities[static_cast<size_t>(cell)]);
+}
+
 int Cave::Map::nearestViroPrey(const int& from) const {
 	using V = Cave::Entity::Viro;
 	int best = OUT_OF_BOUNDS_INDEX;
@@ -5897,6 +5915,7 @@ int Cave::Map::nearestViroPrey(const int& from) const {
 		if (i == from) continue;
 		const Cave::Entity::Type type = getEntityType(i);
 		if (!isViroInfectable(type)) continue;
+		if (isViroPreyProtected(i)) continue;
 		if (V::isBusy(caveEntities[static_cast<size_t>(i)])) continue;
 		const int dx = (i % width) - fx;
 		const int dy = (i / width) - fy;
@@ -5916,6 +5935,7 @@ bool Cave::Map::viroCanDetectPrey(const int& index, const int& prey) {
 	using V = Cave::Entity::Viro;
 	if (!inBounds(index) || !inBounds(prey)) return false;
 	if (!isViroInfectable(getEntityType(prey))) return false;
+	if (isViroPreyProtected(prey)) return false;
 	if (V::isBusy(caveEntities[static_cast<size_t>(prey)])) return false;
 	const int dx = (index % width) - (prey % width);
 	const int dy = (index / width) - (prey / width);
@@ -5936,6 +5956,7 @@ bool Cave::Map::viroShouldFreezePrey(const int& host) const {
 	// Compressor never walks — skip the chase freeze (still infectable).
 	if (hostType == Cave::Entity::Type::Compressor) return false;
 	if (!isViroInfectable(hostType)) return false;
+	if (isViroPreyProtected(host)) return false;
 	if (V::isBusy(caveEntities[static_cast<size_t>(host)])) return false;
 
 	const int hx = host % width;
@@ -5994,6 +6015,7 @@ bool Cave::Map::tryViroMount(const int& index, const int& host) {
 	if (getEntityType(index) != Cave::Entity::Type::Viro) return false;
 	const Cave::Entity::Type hostType = getEntityType(host);
 	if (!isViroInfectable(hostType)) return false;
+	if (isViroPreyProtected(host)) return false;
 	if (getEntityTransitioning(index)) return false;
 	if (V::isBusy(caveEntities[static_cast<size_t>(host)])) return false;
 
@@ -6068,6 +6090,8 @@ bool Cave::Map::tryViroChaseStep(const int& index, Cave::Entity::Direction dir, 
 
 	if (dest == host || (inBounds(dest) && isViroInfectable(getEntityType(dest)))) {
 		const int prey = (dest == host || !inBounds(host)) ? dest : host;
+		if (isViroPreyProtected(prey))
+			return false;
 		if (Cave::Entity::Viro::isBusy(caveEntities[static_cast<size_t>(prey)]))
 			return false;
 		if (isAdjacentCell(index, prey))
@@ -13564,7 +13588,7 @@ bool Cave::Map::isPredatorPrey(const int& index) const {
 	const Cave::Entity::Type type = getEntityType(index);
 	if (type == Cave::Entity::Type::Predator) return false;
 	if (Cave::Entity::isActiveJimlinShip(type)) return false;
-	if (type == Cave::Entity::Type::God || type == Cave::Entity::Type::Chaos) return false;
+	if (type == Cave::Entity::Type::Angel || type == Cave::Entity::Type::Chaos) return false;
 	if (type == Cave::Entity::Type::FunnelCrazed) return false;
 	if (Cave::Entity::isWorm(type)) return false;
 	if (type == Cave::Entity::Type::Puffer || type == Cave::Entity::Type::PufferBody) return false;
@@ -14871,7 +14895,7 @@ bool Cave::Map::petrifyAt(const int& cell) {
 	return true;
 }
 
-void Cave::Map::petrifyAdjacentToGod(const int& index) {
+void Cave::Map::petrifyAdjacentToAngel(const int& index) {
 	for (int offset : m_adjacentOffsets) {
 		const int neighbour = index + offset;
 		if (!inBounds(neighbour)) continue;
@@ -14881,7 +14905,7 @@ void Cave::Map::petrifyAdjacentToGod(const int& index) {
 	}
 }
 
-bool Cave::Map::godTileUnsafe(const int& cell) const {
+bool Cave::Map::angelTileUnsafe(const int& cell) const {
 	if (cell == OUT_OF_BOUNDS_INDEX || !inBounds(cell)) return true;
 
 	// Any boulder (already falling or about to) in the empty shaft above will land here.
@@ -14909,11 +14933,11 @@ bool Cave::Map::godTileUnsafe(const int& cell) const {
 	return false;
 }
 
-Cave::Entity::Direction Cave::Map::findPathToJimForGod(const int& index) const {
-	return findPathToGoalForGod(index, nearestJimIndex(index));
+Cave::Entity::Direction Cave::Map::findPathToJimForAngel(const int& index) const {
+	return findPathToGoalForAngel(index, nearestJimIndex(index));
 }
 
-Cave::Entity::Direction Cave::Map::findPathToGoalForGod(const int& index, const int& goal) const {
+Cave::Entity::Direction Cave::Map::findPathToGoalForAngel(const int& index, const int& goal) const {
 	const int cellCount = static_cast<int>(caveEntities.size());
 	if (index < 0 || index >= cellCount || goal < 0 || goal >= cellCount) {
 		return Cave::Entity::Direction::NO_DIRECTION;
@@ -14922,7 +14946,7 @@ Cave::Entity::Direction Cave::Map::findPathToGoalForGod(const int& index, const 
 
 	auto canPlanThrough = [this, goal](int cell) {
 		if (cell == goal) return true;
-		if (godTileUnsafe(cell)) return false;
+		if (angelTileUnsafe(cell)) return false;
 		if (hasTrait(Cave::Entity::Trait::Empty, cell) || isPassableGate(cell)) return true;
 		if (Cave::Entity::isDirtLike(getEntityType(cell))) return true;
 		return false;
@@ -14966,7 +14990,7 @@ Cave::Entity::Direction Cave::Map::findPathToGoalForGod(const int& index, const 
 	return via[static_cast<size_t>(step)];
 }
 
-int Cave::Map::findNearestReachableTypeForGod(const int& index, Cave::Entity::Type type) const {
+int Cave::Map::findNearestReachableTypeForAngel(const int& index, Cave::Entity::Type type) const {
 	const int cellCount = static_cast<int>(caveEntities.size());
 	if (index < 0 || index >= cellCount) return OUT_OF_BOUNDS_INDEX;
 
@@ -14983,7 +15007,7 @@ int Cave::Map::findNearestReachableTypeForGod(const int& index, Cave::Entity::Ty
 			if (next == OUT_OF_BOUNDS_INDEX) continue;
 			if (visited[static_cast<size_t>(next)]) continue;
 			if (getEntityType(next) == type) return next;
-			if (godTileUnsafe(next)) continue;
+			if (angelTileUnsafe(next)) continue;
 			if (!hasTrait(Cave::Entity::Trait::Empty, next)
 				&& !Cave::Entity::isDirtLike(getEntityType(next))) {
 				continue;
@@ -14995,7 +15019,7 @@ int Cave::Map::findNearestReachableTypeForGod(const int& index, Cave::Entity::Ty
 	return OUT_OF_BOUNDS_INDEX;
 }
 
-int Cave::Map::findNearestReachableBoulderForGod(const int& index) const {
+int Cave::Map::findNearestReachableBoulderForAngel(const int& index) const {
 	const int cellCount = static_cast<int>(caveEntities.size());
 	if (index < 0 || index >= cellCount) return OUT_OF_BOUNDS_INDEX;
 
@@ -15012,7 +15036,7 @@ int Cave::Map::findNearestReachableBoulderForGod(const int& index) const {
 			if (next == OUT_OF_BOUNDS_INDEX) continue;
 			if (visited[static_cast<size_t>(next)]) continue;
 			if (Cave::Entity::isBoulder(getEntityType(next))) return next;
-			if (godTileUnsafe(next)) continue;
+			if (angelTileUnsafe(next)) continue;
 			if (!hasTrait(Cave::Entity::Trait::Empty, next)
 				&& !Cave::Entity::isDirtLike(getEntityType(next))) {
 				continue;
@@ -15024,11 +15048,11 @@ int Cave::Map::findNearestReachableBoulderForGod(const int& index) const {
 	return OUT_OF_BOUNDS_INDEX;
 }
 
-int Cave::Map::findNearestReachableRubyForGod(const int& index) const {
-	return findNearestReachableTypeForGod(index, Cave::Entity::Type::Ruby);
+int Cave::Map::findNearestReachableRubyForAngel(const int& index) const {
+	return findNearestReachableTypeForAngel(index, Cave::Entity::Type::Ruby);
 }
 
-bool Cave::Map::godTouches(const int& index, const int& cell) const {
+bool Cave::Map::angelTouches(const int& index, const int& cell) const {
 	if (index == cell) return true;
 	for (Cave::Entity::Direction side : Cave::Entity::ALL_DIRECTIONS) {
 		if (getIndex(index, side) == cell) return true;
@@ -15068,7 +15092,7 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Mole: return Cave::Entity::Mole();
 	case Cave::Entity::Type::Fan: return Cave::Entity::Fan();
 	case Cave::Entity::Type::Puffer: return Cave::Entity::Puffer();
-	case Cave::Entity::Type::God: return Cave::Entity::God();
+	case Cave::Entity::Type::Angel: return Cave::Entity::Angel();
 	case Cave::Entity::Type::Chaos: return Cave::Entity::Chaos();
 	case Cave::Entity::Type::GallopQueen: return Cave::Entity::GallopQueen();
 	case Cave::Entity::Type::Gallop: return Cave::Entity::Gallop();
@@ -15132,14 +15156,14 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	}
 }
 
-Cave::Entity::Base Cave::Map::randomMonsterExceptGod() const {
+Cave::Entity::Base Cave::Map::randomMonsterExceptAngel() const {
 	using W = Cave::Entity::Well;
 	const int n = static_cast<int>(sizeof(W::SUMMON_OPTIONS) / sizeof(W::SUMMON_OPTIONS[0]));
 	int choices[96];
 	int count = 0;
 	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
-		if (type == Cave::Entity::Type::God) continue;
+		if (type == Cave::Entity::Type::Angel) continue;
 		choices[count++] = i;
 	}
 	if (count <= 0) return Cave::Entity::Protozo();
@@ -15219,7 +15243,7 @@ void Cave::Map::updateWell(const int& index) {
 bool Cave::Map::animateBoulderToMonster(const int& cell) {
 	if (cell == OUT_OF_BOUNDS_INDEX || !inBounds(cell)) return false;
 	if (!Cave::Entity::isBoulder(getEntityType(cell))) return false;
-	setEntity(cell, randomMonsterExceptGod());
+	setEntity(cell, randomMonsterExceptAngel());
 	if (getEntityType(cell) == Cave::Entity::Type::GallopQueen) {
 		caveEntities[cell].targetIndex = cell;
 		caveEntities[cell].spawnCredit = Cave::Entity::GallopQueen::MODE_NEST;
@@ -15228,30 +15252,30 @@ bool Cave::Map::animateBoulderToMonster(const int& cell) {
 	return true;
 }
 
-void Cave::Map::wanderGod(const int& index) {
+void Cave::Map::wanderAngel(const int& index) {
 	Cave::Entity::Direction wander = getEntityDirection(index);
 	if (wander == Cave::Entity::Direction::NO_DIRECTION)
 		wander = Cave::Entity::getRandomDirection();
-	if (!tryMoveGod(index, wander, !isJimInvincible()))
+	if (!tryMoveAngel(index, wander, !isJimInvincible()))
 		setEntityDirection(index, Cave::Entity::getRandomDirection());
 }
 
-bool Cave::Map::tryFleeGod(const int& index) {
+bool Cave::Map::tryFleeAngel(const int& index) {
 	if (m_jimIndex == OUT_OF_BOUNDS_INDEX
 		|| !Cave::Entity::isPlayer(getEntityType(m_jimIndex))) {
 		return false;
 	}
 
-	const int here = godDistanceToJim(index);
+	const int here = angelDistanceToJim(index);
 	Cave::Entity::Direction best[4];
 	int bestDist[4];
 	int n = 0;
 	for (Cave::Entity::Direction side : Cave::Entity::ALL_DIRECTIONS) {
 		const int dest = getIndex(index, side);
 		if (dest == OUT_OF_BOUNDS_INDEX) continue;
-		if (dest == m_jimIndex || godTouches(dest, m_jimIndex)) continue;
+		if (dest == m_jimIndex || angelTouches(dest, m_jimIndex)) continue;
 		best[n] = side;
-		bestDist[n] = godDistanceToJim(dest);
+		bestDist[n] = angelDistanceToJim(dest);
 		++n;
 	}
 
@@ -15259,13 +15283,13 @@ bool Cave::Map::tryFleeGod(const int& index) {
 		for (int i = 0; i < n; ++i) {
 			const bool ok = (pass == 0) ? (bestDist[i] > here) : (bestDist[i] >= here);
 			if (!ok) continue;
-			if (tryMoveGod(index, best[i], false)) return true;
+			if (tryMoveAngel(index, best[i], false)) return true;
 		}
 	}
 	return false;
 }
 
-int Cave::Map::godDistanceToJim(const int& cell) const {
+int Cave::Map::angelDistanceToJim(const int& cell) const {
 	if (cell == OUT_OF_BOUNDS_INDEX || m_jimIndex == OUT_OF_BOUNDS_INDEX) return 0;
 	int dx = (cell % width) - (m_jimIndex % width);
 	int dy = (cell / width) - (m_jimIndex / width);
@@ -15274,7 +15298,7 @@ int Cave::Map::godDistanceToJim(const int& cell) const {
 	return dx + dy;
 }
 
-bool Cave::Map::tryEscapeGod(const int& index, bool attack) {
+bool Cave::Map::tryEscapeAngel(const int& index, bool attack) {
 	static constexpr Cave::Entity::Direction kEscape[] = {
 		Cave::Entity::Direction::LEFT,
 		Cave::Entity::Direction::RIGHT,
@@ -15282,12 +15306,12 @@ bool Cave::Map::tryEscapeGod(const int& index, bool attack) {
 		Cave::Entity::Direction::DOWN,
 	};
 	for (Cave::Entity::Direction escape : kEscape) {
-		if (tryMoveGod(index, escape, attack)) return true;
+		if (tryMoveAngel(index, escape, attack)) return true;
 	}
 	return false;
 }
 
-bool Cave::Map::tryMoveGod(const int& index, const Cave::Entity::Direction& direction, bool attack) {
+bool Cave::Map::tryMoveAngel(const int& index, const Cave::Entity::Direction& direction, bool attack) {
 	setEntityDirection(index, direction);
 	const int destination = getIndex(index, direction);
 	if (destination == OUT_OF_BOUNDS_INDEX) return false;
@@ -15300,16 +15324,16 @@ bool Cave::Map::tryMoveGod(const int& index, const Cave::Entity::Direction& dire
 	}
 	if (getEntityType(destination) == Cave::Entity::Type::Ruby) {
 		if (!petrifyRuby(destination)) return false;
-		caveEntities[index].targetIndex = -Cave::Entity::God::SEEK_TICKS;
+		caveEntities[index].targetIndex = -Cave::Entity::Angel::SEEK_TICKS;
 		return true;
 	}
 	if (Cave::Entity::isBoulder(getEntityType(destination))
 		&& caveEntities[index].targetIndex == destination) {
 		if (!animateBoulderToMonster(destination)) return false;
-		caveEntities[index].targetIndex = -Cave::Entity::God::SEEK_TICKS;
+		caveEntities[index].targetIndex = -Cave::Entity::Angel::SEEK_TICKS;
 		return true;
 	}
-	if (godTileUnsafe(destination)) return false;
+	if (angelTileUnsafe(destination)) return false;
 	const Cave::Entity::Type destType = getEntityType(destination);
 	const bool empty = isMonsterWalkable(destination);
 	const bool dirt = Cave::Entity::isDirtLike(destType);
@@ -15322,7 +15346,7 @@ bool Cave::Map::tryMoveGod(const int& index, const Cave::Entity::Direction& dire
 	return true;
 }
 
-void Cave::Map::updateGod(const int& index) {
+void Cave::Map::updateAngel(const int& index) {
 	updateEntityAnimation(index);
 	if (editorIdle()) return;
 	if (m_state == Cave::State::Load || m_state == Cave::State::Intro || m_state == Cave::State::End) return;
@@ -15330,33 +15354,33 @@ void Cave::Map::updateGod(const int& index) {
 	if (getEntityTransitioning(index)) return;
 
 	if (!isJimInvincible())
-		petrifyAdjacentToGod(index);
+		petrifyAdjacentToAngel(index);
 	if (m_state != Cave::State::Play && m_state != Cave::State::Pass) return;
 
-	if (godTileUnsafe(index)) {
-		if (tryEscapeGod(index, !isJimInvincible())) return;
+	if (angelTileUnsafe(index)) {
+		if (tryEscapeAngel(index, !isJimInvincible())) return;
 	}
 
-	const int ruby = findNearestReachableRubyForGod(index);
+	const int ruby = findNearestReachableRubyForAngel(index);
 	if (ruby != OUT_OF_BOUNDS_INDEX) {
-		if (godTouches(index, ruby)) {
+		if (angelTouches(index, ruby)) {
 			petrifyRuby(ruby);
-			caveEntities[index].targetIndex = -Cave::Entity::God::SEEK_TICKS;
+			caveEntities[index].targetIndex = -Cave::Entity::Angel::SEEK_TICKS;
 			if (isJimInvincible()) {
 				if ((globalCounter / 8) % 2 == 0)
-					tryFleeGod(index);
+					tryFleeAngel(index);
 			}
 			else
-				tryEscapeGod(index, false);
+				tryEscapeAngel(index, false);
 			return;
 		}
-		const Cave::Entity::Direction dir = findPathToGoalForGod(index, ruby);
+		const Cave::Entity::Direction dir = findPathToGoalForAngel(index, ruby);
 		if (dir != Cave::Entity::Direction::NO_DIRECTION) {
 			const int dest = getIndex(index, dir);
 			const bool walksIntoJim = isJimInvincible()
-				&& (dest == m_jimIndex || godTouches(dest, m_jimIndex));
+				&& (dest == m_jimIndex || angelTouches(dest, m_jimIndex));
 			if (!walksIntoJim) {
-				tryMoveGod(index, dir, !isJimInvincible());
+				tryMoveAngel(index, dir, !isJimInvincible());
 				return;
 			}
 		}
@@ -15366,70 +15390,70 @@ void Cave::Map::updateGod(const int& index) {
 		&& m_jimIndex != OUT_OF_BOUNDS_INDEX
 		&& Cave::Entity::isPlayer(getEntityType(m_jimIndex))) {
 		if ((globalCounter / 8) % 2 != 0) return;
-		if (tryFleeGod(index)) return;
-		wanderGod(index);
+		if (tryFleeAngel(index)) return;
+		wanderAngel(index);
 		return;
 	}
 
 	int& memory = caveEntities[index].targetIndex;
 	if (memory >= 0) {
 		if (!inBounds(memory) || !Cave::Entity::isBoulder(getEntityType(memory))) {
-			const int nextBoulder = findNearestReachableBoulderForGod(index);
+			const int nextBoulder = findNearestReachableBoulderForAngel(index);
 			memory = (nextBoulder == OUT_OF_BOUNDS_INDEX)
-				? -Cave::Entity::God::SEEK_TICKS
+				? -Cave::Entity::Angel::SEEK_TICKS
 				: nextBoulder;
 		}
 		if (memory >= 0 && Cave::Entity::isBoulder(getEntityType(memory))) {
-			if (godTouches(index, memory)) {
+			if (angelTouches(index, memory)) {
 				animateBoulderToMonster(memory);
-				memory = -Cave::Entity::God::SEEK_TICKS;
-				tryEscapeGod(index, false);
+				memory = -Cave::Entity::Angel::SEEK_TICKS;
+				tryEscapeAngel(index, false);
 				return;
 			}
-			const Cave::Entity::Direction dir = findPathToGoalForGod(index, memory);
+			const Cave::Entity::Direction dir = findPathToGoalForAngel(index, memory);
 			if (dir != Cave::Entity::Direction::NO_DIRECTION) {
-				tryMoveGod(index, dir);
+				tryMoveAngel(index, dir);
 				return;
 			}
-			memory = -Cave::Entity::God::SEEK_TICKS;
+			memory = -Cave::Entity::Angel::SEEK_TICKS;
 		}
 	}
 	else {
 		++memory;
 		if (memory >= 0) {
 			if (Utils::randomInteger(0, 1) == 0) {
-				const int boulder = findNearestReachableBoulderForGod(index);
+				const int boulder = findNearestReachableBoulderForAngel(index);
 				memory = (boulder == OUT_OF_BOUNDS_INDEX)
-					? -Cave::Entity::God::SEEK_TICKS
+					? -Cave::Entity::Angel::SEEK_TICKS
 					: boulder;
 			}
 			else {
-				memory = -Cave::Entity::God::SEEK_TICKS;
+				memory = -Cave::Entity::Angel::SEEK_TICKS;
 			}
 		}
 		if (memory >= 0 && Cave::Entity::isBoulder(getEntityType(memory))) {
-			const Cave::Entity::Direction dir = findPathToGoalForGod(index, memory);
+			const Cave::Entity::Direction dir = findPathToGoalForAngel(index, memory);
 			if (dir != Cave::Entity::Direction::NO_DIRECTION) {
-				tryMoveGod(index, dir);
+				tryMoveAngel(index, dir);
 				return;
 			}
-			memory = -Cave::Entity::God::SEEK_TICKS;
+			memory = -Cave::Entity::Angel::SEEK_TICKS;
 		}
 	}
 
 	if (m_jimIndex == OUT_OF_BOUNDS_INDEX
 		|| !Cave::Entity::isPlayer(getEntityType(m_jimIndex))) {
-		wanderGod(index);
+		wanderAngel(index);
 		return;
 	}
 
-	const Cave::Entity::Direction dir = findPathToJimForGod(index);
+	const Cave::Entity::Direction dir = findPathToJimForAngel(index);
 	if (dir != Cave::Entity::Direction::NO_DIRECTION) {
-		tryMoveGod(index, dir);
+		tryMoveAngel(index, dir);
 		return;
 	}
 
-	wanderGod(index);
+	wanderAngel(index);
 }
 
 void Cave::Map::updateChaos(const int& index) {
@@ -15791,7 +15815,7 @@ Cave::Entity::Base Cave::Map::randomChaosSummonMonster() const {
 	int count = 0;
 	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
-		if (type == Cave::Entity::Type::God
+		if (type == Cave::Entity::Type::Angel
 			|| type == Cave::Entity::Type::Charger
 			|| type == Cave::Entity::Type::Chaos)
 			continue;
@@ -17141,7 +17165,7 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::PufferBody:
 	case Cave::Entity::Type::Blob:
 	case Cave::Entity::Type::Mole:
-	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Angel:
 	case Cave::Entity::Type::Charger:
 	case Cave::Entity::Type::ChargerBody:
 	case Cave::Entity::Type::GallopQueen:
@@ -17757,7 +17781,7 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::SaturatedSludg:
 	case Cave::Entity::Type::Glutton:
 	case Cave::Entity::Type::Pyram:
-	case Cave::Entity::Type::God:
+	case Cave::Entity::Type::Angel:
 	case Cave::Entity::Type::Gallop:
 	case Cave::Entity::Type::PegulNormo:
 	case Cave::Entity::Type::PegulFatto:
@@ -18034,7 +18058,7 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 	const bool sleeperAsleep = type == Cave::Entity::Type::Sleeper
 		&& Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
 
-	if (type != Cave::Entity::Type::God
+	if (type != Cave::Entity::Type::Angel
 		&& type != Cave::Entity::Type::Compressor
 		&& type != Cave::Entity::Type::Coral
 		&& type != Cave::Entity::Type::Parasite
@@ -18082,7 +18106,7 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 		m_game->soundManager.play(Sound::Effect::Drop);
 		return true;
 	}
-	if (type != Cave::Entity::Type::God
+	if (type != Cave::Entity::Type::Angel
 		&& type != Cave::Entity::Type::Charger
 		&& type != Cave::Entity::Type::ChargerBody
 		&& type != Cave::Entity::Type::Singularity
@@ -18091,7 +18115,7 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 		createExplosion(index);
 		return true;
 	}
-	if (type == Cave::Entity::Type::God
+	if (type == Cave::Entity::Type::Angel
 		|| type == Cave::Entity::Type::Chaos
 		|| type == Cave::Entity::Type::Charger
 		|| type == Cave::Entity::Type::ChargerBody

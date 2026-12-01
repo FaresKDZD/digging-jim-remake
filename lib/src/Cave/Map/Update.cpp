@@ -546,7 +546,7 @@ void Cave::Map::initEntityUpdateMaps() {
 	m_entityUpdateMap[Cave::Entity::Type::Mole] = [this](int i) { updateMole(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Portal] = [this](int i) { updateEntityAnimation(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Fan] = [this](int i) { updateEntityAnimation(i); };
-	m_entityUpdateMap[Cave::Entity::Type::God] = [this](int i) { updateGod(i); };
+	m_entityUpdateMap[Cave::Entity::Type::Angel] = [this](int i) { updateAngel(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Chaos] = [this](int i) { updateChaos(i); };
 	m_entityUpdateMap[Cave::Entity::Type::CaveGull] = [this](int i) { updateCaveGull(i); };
 	m_entityUpdateMap[Cave::Entity::Type::Predator] = [this](int i) { updatePredator(i); };
@@ -1000,9 +1000,12 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				if (B::isZohalReleaseWaving(ent)) {
 					const float age = waveAge(ent.targetIndex);
 					if (age >= 1.f) {
-						if (settled())
+						if (settled()) {
 							B::startZohalShrinkWave(
 								ent, static_cast<int>(globalCounter));
+							if (m_game)
+								m_game->soundManager.play(Sound::Effect::Plasma);
+						}
 						else
 							B::markZohalLaid(ent);
 					}
@@ -1018,6 +1021,8 @@ void Cave::Map::updateVisibleTiles(Camera camera) {
 				if (ent.spawnCredit == B::WAVE_LAID && settled()) {
 					B::startZohalShrinkWave(
 						ent, static_cast<int>(globalCounter));
+					if (m_game)
+						m_game->soundManager.play(Sound::Effect::Plasma);
 				}
 
 				if (B::isZohalShrinkWaving(ent)) {

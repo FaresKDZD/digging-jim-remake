@@ -1525,6 +1525,8 @@ namespace Cave {
         /// @brief True when a chasing Viro is 1–2 tiles from this infectable host (freeze prey).
         bool viroShouldFreezePrey(const int& host) const;
         bool isViroInfectable(Cave::Entity::Type type) const;
+        /// @brief Hive-hunter bubble or Sentinel protect bubble — Viro must not target/infect.
+        bool isViroPreyProtected(const int& cell) const;
         int nearestViroPrey(const int& from) const;
         void createViroBurst(const int& index);
         void updateShelled(const int& index);
@@ -2009,7 +2011,7 @@ namespace Cave {
         void updateBinocule(const int& index);
 
         /// @brief Digs dirt, pathfinds to Jim, dodges falling boulders, petrifies Jim and monsters.
-        void updateGod(const int& index);
+        void updateAngel(const int& index);
         /// @brief Invincible. Idle is stationary. First craze hunts Jim; later crazes pick hunt, summon, or freeze.
         void updateChaos(const int& index);
         Cave::Entity::Direction findPathToJimForChaos(const int& index) const;
@@ -2031,25 +2033,25 @@ namespace Cave {
         void chaosHitByFallable(const int& index);
         void chaosPetrifyMonsters();
         bool isChaosFreezeTarget(Cave::Entity::Type type) const;
-        bool godTileUnsafe(const int& cell) const;
-        Cave::Entity::Direction findPathToJimForGod(const int& index) const;
-        Cave::Entity::Direction findPathToGoalForGod(const int& index, const int& goal) const;
-        int findNearestReachableTypeForGod(const int& index, Cave::Entity::Type type) const;
-        int findNearestReachableBoulderForGod(const int& index) const;
-        int findNearestReachableRubyForGod(const int& index) const;
-        bool godTouches(const int& index, const int& cell) const;
+        bool angelTileUnsafe(const int& cell) const;
+        Cave::Entity::Direction findPathToJimForAngel(const int& index) const;
+        Cave::Entity::Direction findPathToGoalForAngel(const int& index, const int& goal) const;
+        int findNearestReachableTypeForAngel(const int& index, Cave::Entity::Type type) const;
+        int findNearestReachableBoulderForAngel(const int& index) const;
+        int findNearestReachableRubyForAngel(const int& index) const;
+        bool angelTouches(const int& index, const int& cell) const;
         bool petrifyRuby(const int& cell);
-        bool tryMoveGod(const int& index, const Cave::Entity::Direction& direction, bool attack = true);
+        bool tryMoveAngel(const int& index, const Cave::Entity::Direction& direction, bool attack = true);
         bool petrifyAt(const int& cell);
-        void petrifyAdjacentToGod(const int& index);
+        void petrifyAdjacentToAngel(const int& index);
         bool petrifyJim();
         bool animateBoulderToMonster(const int& cell);
-        Cave::Entity::Base randomMonsterExceptGod() const;
+        Cave::Entity::Base randomMonsterExceptAngel() const;
         void updateWell(const int& index);
-        void wanderGod(const int& index);
-        bool tryEscapeGod(const int& index, bool attack = true);
-        bool tryFleeGod(const int& index);
-        int godDistanceToJim(const int& cell) const;
+        void wanderAngel(const int& index);
+        bool tryEscapeAngel(const int& index, bool attack = true);
+        bool tryFleeAngel(const int& index);
+        int angelDistanceToJim(const int& cell) const;
 
         /**
          * @brief Updates the Creep enemy's behavior.
@@ -2337,9 +2339,14 @@ namespace Cave {
         void updateTimeBomb(const int& index);
         
         /**
+         * @brief True if amoeba may grow into this cell (empty/water or diggable ground).
+         */
+        bool canAmoebaSpreadInto(const int& index) const;
+
+        /**
          * @brief Determines if an amoeba is trapped.
          *
-         * An amoeba is considered trapped if no adjacent cells are marked as free.
+         * An amoeba is considered trapped if no adjacent cells are spreadable.
          * Also marks that amoebas have been checked this tick.
          *
          * @param index The entity index of the amoeba.

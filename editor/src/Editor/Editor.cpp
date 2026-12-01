@@ -432,7 +432,7 @@ static char entityTypeToTile(Cave::Entity::Type type)
     case Cave::Entity::Type::Portal:              return 49;
     case Cave::Entity::Type::Mole:                return 50;
     case Cave::Entity::Type::Fan:                 return 51;
-    case Cave::Entity::Type::God:                 return 52;
+    case Cave::Entity::Type::Angel:                 return 52;
     case Cave::Entity::Type::Charger:             return 53;
     case Cave::Entity::Type::ChargerBody:         return 0;
     case Cave::Entity::Type::Well:                return 54;
@@ -2313,7 +2313,7 @@ bool Editor::run()
     bool         openPegulPicker  = false;
     bool         openFusionPicker = false;
     bool         openPyrozoPicker = false;
-    bool         openGodPicker    = false;
+    bool         openAngelPicker  = false;
     bool         openSoulPicker   = false;
     bool         openJimlinPicker = false;
     bool         openGatePicker   = false;
@@ -2446,8 +2446,8 @@ bool Editor::run()
                                     openFusionPicker = true;
                                 else if (Cave::Entity::isPyrozoVariant(editorPanel.getSelectedType()))
                                     openPyrozoPicker = true;
-                                else if (Cave::Entity::isGodVariant(editorPanel.getSelectedType()))
-                                    openGodPicker = true;
+                                else if (Cave::Entity::isAngelVariant(editorPanel.getSelectedType()))
+                                    openAngelPicker = true;
                                 else if (Cave::Entity::isSoulVariant(editorPanel.getSelectedType()))
                                     openSoulPicker = true;
                                 else if (Cave::Entity::isJimlin(editorPanel.getSelectedType()))
@@ -3003,19 +3003,19 @@ bool Editor::run()
         }
 
         {
-            if (openGodPicker)
+            if (openAngelPicker)
             {
                 ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
-                ImGui::OpenPopup("##god_variant");
-                openGodPicker = false;
+                ImGui::OpenPopup("##angel_variant");
+                openAngelPicker = false;
             }
-            if (ImGui::BeginPopup("##god_variant"))
+            if (ImGui::BeginPopup("##angel_variant"))
             {
-                for (const auto& variant : Cave::Entity::God::VARIANTS)
+                for (const auto& variant : Cave::Entity::Angel::VARIANTS)
                 {
-                    const bool selected = editorPanel.getGodType() == variant.type;
+                    const bool selected = editorPanel.getAngelType() == variant.type;
                     if (ImGui::MenuItem(variant.label, nullptr, selected))
-                        editorPanel.setGodType(variant.type);
+                        editorPanel.setAngelType(variant.type);
                 }
                 ImGui::EndPopup();
             }

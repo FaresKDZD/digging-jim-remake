@@ -44,7 +44,7 @@ HUD::Editor::Panel::Panel(::Editor* editor) : m_editor(editor), m_tileRenderer(&
         m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::Pyrozo::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
-    for (const auto& variant : Cave::Entity::God::VARIANTS)
+    for (const auto& variant : Cave::Entity::Angel::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::Soul::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
@@ -219,7 +219,7 @@ int HUD::Editor::Panel::miniTileIndex(Cave::Entity::Type type)
     case T::Portal:          return 44;
     case T::Mole:            return 45;
     case T::Fan:             return 46;
-    case T::God:             return 47;
+    case T::Angel:             return 47;
     case T::Chaos:           return 65;
     case T::JimlinShipInactive:
     case T::JimlinShipActive: return 66;
@@ -925,7 +925,7 @@ void HUD::Editor::Panel::pickEntityType(Cave::Entity::Type type) {
     if (Cave::Entity::isPegul(type)) { setPegulType(type); return; }
     if (Cave::Entity::isFusion(type)) { setFusionType(type); return; }
     if (Cave::Entity::isPyrozoVariant(type)) { setPyrozoType(type); return; }
-    if (Cave::Entity::isGodVariant(type)) { setGodType(type); return; }
+    if (Cave::Entity::isAngelVariant(type)) { setAngelType(type); return; }
     if (Cave::Entity::isSoulVariant(type)) { setSoulType(type); return; }
     if (Cave::Entity::isDirtVariant(type)) { setDirtType(type); return; }
     if (Cave::Entity::isMossVariant(type)) { setMossType(type); return; }
@@ -977,14 +977,14 @@ void HUD::Editor::Panel::setPyrozoType(Cave::Entity::Type type) {
     selectType(PyrozoSlotX, PyrozoSlotY);
 }
 
-bool HUD::Editor::Panel::isGodSlot(const int& x, const int& y) const {
-    return x == GodSlotX && y == GodSlotY;
+bool HUD::Editor::Panel::isAngelSlot(const int& x, const int& y) const {
+    return x == AngelSlotX && y == AngelSlotY;
 }
 
-void HUD::Editor::Panel::setGodType(Cave::Entity::Type type) {
-    if (!Cave::Entity::isGodVariant(type)) return;
-    m_godType = type;
-    selectType(GodSlotX, GodSlotY);
+void HUD::Editor::Panel::setAngelType(Cave::Entity::Type type) {
+    if (!Cave::Entity::isAngelVariant(type)) return;
+    m_angelType = type;
+    selectType(AngelSlotX, AngelSlotY);
 }
 
 bool HUD::Editor::Panel::isSoulSlot(const int& x, const int& y) const {
@@ -1258,7 +1258,7 @@ bool HUD::Editor::Panel::handleRightClick(sf::Vector2f vp, float panelX, float t
     {
         const int row = py + m_scrollRow;
         if (isSpaceSlot(px, row) || isPegulSlot(px, row) || isFusionSlot(px, row) || isPyrozoSlot(px, row)
-            || isGodSlot(px, row)
+            || isAngelSlot(px, row)
             || isSoulSlot(px, row)
             || isJimlinSlot(px, row) || isGateSlot(px, row) || isJimlinBlockSlot(px, row)
             || isJimlinShipSlot(px, row)
@@ -1436,7 +1436,7 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 118: return Cave::Entity::Type::Molder;
     case 119: return Cave::Entity::Type::Mesmer;
     case 120: return Cave::Entity::Type::Agent;
-    case 121: return m_godType;
+    case 121: return m_angelType;
     case 122: return m_jimlinType;
     default: return Cave::Entity::Type::NoType;
     }
@@ -1485,8 +1485,8 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
         if (const char* label = labelOf(Cave::Entity::Fusion::VARIANTS, type))
             return std::string("Fusion ") + label;
     }
-    else if (isGodSlot(x, y)) {
-        if (const char* label = labelOf(Cave::Entity::God::VARIANTS, type))
+    else if (isAngelSlot(x, y)) {
+        if (const char* label = labelOf(Cave::Entity::Angel::VARIANTS, type))
             return label;
     }
     else if (isSoulSlot(x, y)) {
@@ -1568,6 +1568,8 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
     case Cave::Entity::Type::MagicBoulder: return "Magic Boulder";
     case Cave::Entity::Type::Chum: return "Chum";
     case Cave::Entity::Type::Fan: return "Fan";
+    case Cave::Entity::Type::Angel: return "Angel";
+    case Cave::Entity::Type::Chaos: return "Chaos";
     case Cave::Entity::Type::TimeBomb: return "Time Bomb";
     case Cave::Entity::Type::Well: return "Well";
     case Cave::Entity::Type::Portal: return "Portal";
@@ -1704,7 +1706,7 @@ Cave::Entity::Base HUD::Editor::Panel::getNewEntity(Cave::Entity::Type type) {
     case Cave::Entity::Type::Portal:          return Cave::Entity::Portal();
     case Cave::Entity::Type::Mole:            return Cave::Entity::Mole();
     case Cave::Entity::Type::Fan:             return Cave::Entity::Fan();
-    case Cave::Entity::Type::God:             return Cave::Entity::God();
+    case Cave::Entity::Type::Angel:             return Cave::Entity::Angel();
     case Cave::Entity::Type::Chaos:           return Cave::Entity::Chaos();
     case Cave::Entity::Type::Charger: {
         Cave::Entity::Charger charger;

@@ -7,18 +7,18 @@
 namespace Cave::Entity {
 
     /**
-     * @class God
+     * @class Angel
      * @brief Digs dirt and hunts Jim. Immune to amoeba. Petrifies Jim into a boulder
      * instead of exploding. Avoids walking under falling boulders.
      */
-    class God : public Base {
+    class Angel : public Base {
     public:
         static constexpr int SEEK_TICKS = 40;
         static constexpr int FRAME_BASE = 510;
         static constexpr int FRAME_COUNT = 7;
 
-        God()
-            : Base(Type::God, Animation{ getFrames(), Utils::randomInteger(0, FRAME_COUNT - 1) }) {
+        Angel()
+            : Base(Type::Angel, Animation{ getFrames(), Utils::randomInteger(0, FRAME_COUNT - 1) }) {
             addTrait(Trait::Crushable);
             direction = Cave::Entity::getRandomDirection();
             targetIndex = -SEEK_TICKS;
@@ -30,7 +30,7 @@ namespace Cave::Entity {
         };
 
         static constexpr VariantOption VARIANTS[] = {
-            { "God", Type::God },
+            { "Angel", Type::Angel },
             { "Chaos", Type::Chaos },
         };
 

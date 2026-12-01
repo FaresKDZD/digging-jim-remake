@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include "Renderer/TileRenderer.h"
@@ -31,6 +32,19 @@
 #include "Cave/Entity/Type.h"
 
 namespace {
+
+// Must match tint.frag diamond-path band (alpha ~200/255 → absolute hue shift).
+static constexpr std::uint8_t DIAMOND_CAVE_HUE_ALPHA = 200;
+
+static sf::Color diamondCaveTint() {
+    return sf::Color(255, 255, 255, DIAMOND_CAVE_HUE_ALPHA);
+}
+
+static sf::Color caveTintForTexture(int tex) {
+    if (Cave::Entity::isDiamondSpriteTexture(tex))
+        return diamondCaveTint();
+    return sf::Color::White;
+}
 
 static void clearTileVerts(sf::Vertex* tri, int count) {
     for (int v = 0; v < count; ++v) {
@@ -185,11 +199,10 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 if (isFishColored && tex != Cave::Entity::NO_TEXTURE_INDEX
                     && Cave::Entity::Fish::isFishTexture(tex))
                     return fishTint;
-                if (!hasJimBuff) return sf::Color::White;
-                if (tex != Cave::Entity::NO_TEXTURE_INDEX
+                if (hasJimBuff && tex != Cave::Entity::NO_TEXTURE_INDEX
                     && Cave::Entity::Jim::isJimTexture(tex))
                     return jimTint;
-                return sf::Color::White;
+                return caveTintForTexture(tex);
             };
             const sf::Color tint = (entity.getType() == Cave::Entity::Type::Jim && hasJimBuff)
                 ? jimTint : sf::Color::White;
@@ -1541,7 +1554,7 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
                 q.ty1 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y);
                 q.tx2 = (float)(textureCoords.x * (int)m_tilesize.x + tp.position.x + tp.size.x);
                 q.ty2 = (float)(textureCoords.y * (int)m_tilesize.y + tp.position.y + tp.size.y);
-                q.tint = sf::Color::White;
+                q.tint = caveTintForTexture(spriteTex);
                 q.cellIndex = cellIndex;
                 overlays.push_back(q);
             };

@@ -312,7 +312,7 @@ class RestampCustomAssets {
             StampStrip(tiles, "portal.png", 486, 8);
             StampStrip(tiles, "mole.png", 494, 8);
             StampStrip(tiles, "fan.png", 502, 3);
-            StampStrip(tiles, "god.png", 510, 7);
+            StampStrip(tiles, "angel.png", 510, 7);
 
             StampStrip(tiles, "well.png", 680, 8);
             StampStrip(tiles, "chum.png", 688, 8);

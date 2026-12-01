@@ -9,8 +9,9 @@ namespace Cave::Entity {
     /**
      * @class Shelled
      * @brief Shielded Protozo-like walker. Cycles active (5s) ? sleep-in ? sleep
-     * (5s, fallable/pushable/slippery soft-land) ? sleep-out. Crush/explosion while
-     * shielded strips the shell (bare); bare stays permanently active with no sleep cycle.
+     * (5s, fallable/pushable/slippery; soft-lands on monsters, crushes Jim) ? sleep-out.
+     * Crush/explosion while shielded strips the shell (bare); bare stays permanently
+     * active with no sleep cycle.
      *
      * spawnCredit = mode, extra = phase timer ticks.
      */
@@ -64,7 +65,7 @@ namespace Cave::Entity {
             return ent.getType() == Type::Shelled && ent.spawnCredit == MODE_SLEEP;
         }
 
-        /// @brief Sleep-in, asleep, or sleep-out — fallable / soft-land over empty.
+        /// @brief Sleep-in, asleep, or sleep-out ? fallable; soft-land except on Jim.
         static bool isSleepPhase(const Base& ent) {
             if (ent.getType() != Type::Shelled) return false;
             const int m = ent.spawnCredit;

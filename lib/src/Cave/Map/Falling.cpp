@@ -173,19 +173,23 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 
 	// Bubbled packages soft-land: they fall and settle but never crush.
 	// Dry fish / squipus / patrol soft-land on anything except Jim — sit on top, no kill.
+	// Sleeping Shelled / Sleeper: soft-land on monsters, crush the player.
 	// Coral / compressor never crush on impact (Jim, Jimlin, or monsters).
 	const bool bubbledSoft = isHiveBubbled(index);
 	const Cave::Entity::Type fallerType = getEntityType(index);
+	const bool aheadIsPlayer = Cave::Entity::isPlayer(getEntityType(ahead));
 	const bool fishSoft = (fallerType == Cave::Entity::Type::Fish
 			|| fallerType == Cave::Entity::Type::Squipus
 			|| fallerType == Cave::Entity::Type::Patrol)
-		&& !Cave::Entity::isPlayer(getEntityType(ahead));
+		&& !aheadIsPlayer;
 	const bool coralSoft = fallerType == Cave::Entity::Type::Coral;
 	const bool compressorSoft = fallerType == Cave::Entity::Type::Compressor;
 	const bool shelledSoft = fallerType == Cave::Entity::Type::Shelled
-		&& Cave::Entity::Shelled::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+		&& Cave::Entity::Shelled::isSleepPhase(caveEntities[static_cast<size_t>(index)])
+		&& !aheadIsPlayer;
 	const bool sleeperSoft = fallerType == Cave::Entity::Type::Sleeper
-		&& Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)]);
+		&& Cave::Entity::Sleeper::isSleepPhase(caveEntities[static_cast<size_t>(index)])
+		&& !aheadIsPlayer;
 	const bool softLand = bubbledSoft || fishSoft || coralSoft || compressorSoft
 		|| shelledSoft || sleeperSoft;
 
@@ -276,9 +280,13 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		|| getEntityType(ahead) == Cave::Entity::Type::Elixir;
 	auto playLandSound = [&](bool diamond) {
 		if (quietElixirLand) return;
-		// Zohal-laid rocks use the teleport (Haze) sting instead of the land thud.
+		// Zohal-laid rocks use plasma grow (disappear) instead of the land thud.
 		if (zohalLaidLanding) {
-			m_game->soundManager.play(Sound::Effect::Haze);
+			m_game->soundManager.play(Sound::Effect::Plasma);
+			return;
+		}
+		if (type == Cave::Entity::Type::Sand) {
+			m_game->soundManager.play(Sound::Effect::SandLand);
 			return;
 		}
 		m_game->soundManager.play(diamond

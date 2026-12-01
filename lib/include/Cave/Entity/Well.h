@@ -80,7 +80,7 @@ namespace Cave::Entity {
             case Type::Pyram:
             case Type::Blob:
             case Type::Mole:
-            case Type::God:
+            case Type::Angel:
             case Type::GallopQueen:
             case Type::Gallop:
             case Type::PegulNormo:
@@ -166,7 +166,7 @@ namespace Cave::Entity {
             { "Pyram", Type::Pyram },
             { "Blob", Type::Blob },
             { "Mole", Type::Mole },
-            { "God", Type::God },
+            { "Angel", Type::Angel },
             { "Gallop Queen", Type::GallopQueen },
             { "Gallop", Type::Gallop },
             { "Pegul Normo", Type::PegulNormo },

@@ -8,9 +8,10 @@ namespace Cave::Entity {
 
     /**
      * @class Sleeper
-     * @brief Sleeps as a pushable soft-landing boulder until Jim stirs it in an
-     * 11x11 area (5 tiles of continuous movement per wake stage). Fully awake it
-     * chases Jim; leaves range / inaccessible for 5s / contact ? sleep anim reverse.
+     * @brief Sleeps as a pushable boulder (soft-lands on monsters, crushes Jim) until
+     * Jim stirs it in an 11x11 area (5 tiles of continuous movement per wake stage).
+     * Fully awake it chases Jim; leaves range / inaccessible for 5s / contact ?
+     * sleep anim reverse.
      *
      * spawnCredit = mode, extra = sleep-strip frame / wake stage (0..3),
      * stuckTicks = tiles toward next wake stage, dutyTicks = stop / inaccessible timer.

@@ -38,7 +38,7 @@ namespace Cave::Entity {
         Portal,
         Mole,
         Fan,
-        God,
+        Angel,
         Charger,
         ChargerBody,
         Well,
@@ -265,6 +265,13 @@ namespace Cave::Entity {
             || type == Type::NebulaRegen || type == Type::Sand;
     }
 
+    /// @brief Diggable ground amoeba may replace when growing (plus Empty/Space/Water).
+    inline bool isAmoebaConsumable(Type type) {
+        return type == Type::Dirt || type == Type::Sand || type == Type::Snow
+            || type == Type::Magma || type == Type::Moss || type == Type::Nebula
+            || type == Type::NebulaRegen || type == Type::Chum || type == Type::Gravel;
+    }
+
     inline bool isMacowEgg(Type type) {
         return type == Type::MacowEgg || type == Type::MacowEggCooked;
     }
@@ -332,8 +339,8 @@ namespace Cave::Entity {
         return type == Type::JimlinBlock || type == Type::VaultButton || type == Type::JimlinDock;
     }
 
-    inline bool isGodVariant(Type type) {
-        return type == Type::God || type == Type::Chaos;
+    inline bool isAngelVariant(Type type) {
+        return type == Type::Angel || type == Type::Chaos;
     }
 
     inline bool isSoulVariant(Type type) {
@@ -390,7 +397,7 @@ namespace Cave::Entity {
         case Type::PufferBody:
         case Type::Blob:
         case Type::Mole:
-        case Type::God:
+        case Type::Angel:
         case Type::Charger:
         case Type::ChargerBody:
         case Type::GallopQueen:
@@ -516,7 +523,7 @@ namespace Cave::Entity {
         if (!isMonster(type)) return false;
         if (isHiveCreature(type) || type == Type::HiveTurn) return false;
         switch (type) {
-        case Type::God:
+        case Type::Angel:
         case Type::Chaos:
         case Type::Predator:
         case Type::Worm:
@@ -538,7 +545,7 @@ namespace Cave::Entity {
         if (!isMonster(type)) return false;
         switch (type) {
         case Type::FunnelCrazed:
-        case Type::God:
+        case Type::Angel:
         case Type::Chaos:
         case Type::Charger:
         case Type::ChargerBody:
@@ -599,6 +606,15 @@ namespace Cave::Entity {
             || type == Type::Paragon;
     }
 
+    /// @brief Atlas frames for Diamond / Fragile / Breaking / Hollow / Paragon,
+    /// Granite Ore / Ore melt, and CaveGullExplosion (diamond-form burst) —
+    /// flag cave-hue absolute-shift (blue pivot would leave these unchanged).
+    inline bool isDiamondSpriteTexture(int tex) {
+        return (tex >= 16 && tex <= 40)
+            || (tex >= 275 && tex <= 282)
+            || (tex >= 963 && tex <= 966);
+    }
+
     /// @brief Blast tiles that expose elixir surface when sitting above elixir body.
     inline bool isExplosionTile(Type type) {
         switch (type) {
@@ -616,7 +632,7 @@ namespace Cave::Entity {
         }
     }
 
-    /// @brief Spinel / Hourglass / Emerald / Lapis â€” fallable, collectible, not inventory or score gems.
+    /// @brief Spinel / Hourglass / Emerald / Lapis — fallable, collectible, not inventory or score gems.
     inline bool isBonusCollectible(Type type) {
         return type == Type::Spinel
             || type == Type::Hourglass

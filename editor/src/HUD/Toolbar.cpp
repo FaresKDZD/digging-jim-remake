@@ -217,7 +217,7 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
             || (Cave::Entity::isPegul(type) && Cave::Entity::isPegul(selType))
             || (Cave::Entity::isFusion(type) && Cave::Entity::isFusion(selType))
             || (Cave::Entity::isPyrozoVariant(type) && Cave::Entity::isPyrozoVariant(selType))
-            || (Cave::Entity::isGodVariant(type) && Cave::Entity::isGodVariant(selType))
+            || (Cave::Entity::isAngelVariant(type) && Cave::Entity::isAngelVariant(selType))
             || (Cave::Entity::isSoulVariant(type) && Cave::Entity::isSoulVariant(selType))
             || (Cave::Entity::isDirtVariant(type) && Cave::Entity::isDirtVariant(selType))
             || (Cave::Entity::isJimlin(type) && Cave::Entity::isJimlin(selType))
@@ -356,7 +356,7 @@ void HUD::Editor::Toolbar::drawToolItems(HUD::Editor::Panel* editorPanel)
     tool("Molder",                   "",  HUD::Editor::Panel::MolderSlotX, HUD::Editor::Panel::MolderSlotY, Cave::Entity::Type::Molder);
     tool("Mesmer",                   "",  HUD::Editor::Panel::MesmerSlotX, HUD::Editor::Panel::MesmerSlotY, Cave::Entity::Type::Mesmer);
     tool("Agent",                    "",  HUD::Editor::Panel::AgentSlotX, HUD::Editor::Panel::AgentSlotY, Cave::Entity::Type::Agent);
-    tool("God",                      "",  HUD::Editor::Panel::GodSlotX, HUD::Editor::Panel::GodSlotY, Cave::Entity::Type::God);
+    tool("Angel",                      "",  HUD::Editor::Panel::AngelSlotX, HUD::Editor::Panel::AngelSlotY, Cave::Entity::Type::Angel);
     tool("Jimlin",                   "",  HUD::Editor::Panel::JimlinSlotX, HUD::Editor::Panel::JimlinSlotY, Cave::Entity::Type::Jimlin1);
 }
 

@@ -232,7 +232,7 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 			caveEntities[static_cast<size_t>(index)] = Cave::Entity::Water();
 			continue;
 		}
-		// Solids are not water-loggable â€” drop stale covered-water records.
+		// Solids are not water-loggable — drop stale covered-water records.
 		if (!isWaterLoggable(index))
 			continue;
 		m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Water();
@@ -670,7 +670,7 @@ void Cave::Map::survivalEnterPlay(const Cave::Properties* properties, const std:
 		m_inventoryOrder = std::move(snap.order);
 	}
 
-	// Quota is 0 in survival â€” mark reached silently so Unlock never fires on load/stream.
+	// Quota is 0 in survival — mark reached silently so Unlock never fires on load/stream.
 	m_quotaReached = true;
 	m_introDelayOccurred = true;
 	m_state = Cave::State::Play;
@@ -782,7 +782,7 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 			&& t != Cave::Entity::Type::Spinner
 			&& t != Cave::Entity::Type::Mole
 			&& t != Cave::Entity::Type::Puffer
-			&& t != Cave::Entity::Type::God
+			&& t != Cave::Entity::Type::Angel
 			&& t != Cave::Entity::Type::Charger
 			&& !Cave::Entity::isPegul(t)
 			&& !Cave::Entity::isFusion(t)) {
@@ -1130,7 +1130,7 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 	const Cave::Entity::Type prev = getEntityType(index);
 	const Cave::Entity::Type placing = entity.getType();
 	// Painting water onto a loggable occupant (charger included) only layers water
-	// under it â€” do not tear down multi-tile structures first.
+	// under it — do not tear down multi-tile structures first.
 	const bool layeringWater = placing == Cave::Entity::Type::Water
 		&& isWaterLoggable(caveEntities[index]);
 	int blockedPuffer = OUT_OF_BOUNDS_INDEX;
@@ -1206,7 +1206,7 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 			|| (now != Cave::Entity::Type::Space && now != Cave::Entity::Type::Water
 				&& now != Cave::Entity::Type::NoType
 				&& isWaterLoggable(caveEntities[index]))) {
-			// Layer water under a loggable occupant (monster, gem, Jim, chargerâ€¦).
+			// Layer water under a loggable occupant (monster, gem, Jim, charger…).
 			if (static_cast<int>(m_coveredGate.size()) != width * height)
 				m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 			if (static_cast<int>(m_waterUnder.size()) != width * height)
@@ -1395,7 +1395,7 @@ void Cave::Map::collectElixirSurfaceUnderRecords(std::vector<Cave::HiveBubbleRec
 	out.clear();
 	for (int index = 0; index < width * height; ++index) {
 		if (!isElixirSurfaceUnder(index)) continue;
-		// Bare surface elixir is already in tileData â€” only persist covered underlays.
+		// Bare surface elixir is already in tileData — only persist covered underlays.
 		if (getEntityType(index) == Cave::Entity::Type::Elixir) continue;
 		Cave::HiveBubbleRecord rec;
 		rec.index = static_cast<uint16_t>(index);
@@ -1553,7 +1553,7 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		if (index < static_cast<int>(m_waterUnder.size()))
 			m_waterUnder[static_cast<size_t>(index)] = 0;
 	}
-	// Blasts (and solids) wipe covered surface elixir â€” never keep it under a blast.
+	// Blasts (and solids) wipe covered surface elixir — never keep it under a blast.
 	if (hadCoveredElixir
 		&& (explodedToBlast
 			|| (!isWaterLoggable(entity)
@@ -1614,7 +1614,7 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		&& !Cave::Entity::isMonster(getEntityType(index))) {
 		m_cosmicOver[static_cast<size_t>(index)] = Cave::Entity::Base();
 	}
-	// Infestation is stored per-cell for Jimlins â€” drop when the host is replaced
+	// Infestation is stored per-cell for Jimlins — drop when the host is replaced
 	// (moves transfer via transferJimlinParasite instead of setEntity).
 	if (index < static_cast<int>(m_jimlinParasiteFrames.size())
 		&& (!Cave::Entity::isJimlin(newType) || !Cave::Entity::isJimlin(oldType)))

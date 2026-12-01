@@ -1,4 +1,4 @@
-﻿aggress.png	32x256
+aggress.png	32x256
 binocule.png	32x224
 blob.png	32x224
 boulder_eater.png	32x224
@@ -73,7 +73,7 @@ gallop_queen.png	32x256
 gate.png	32x128
 glutton.png	32x224
 gluttoneye.png	32x224
-god.png	32x224
+angel.png	32x224
 groll.png	32x256
 gull.png	32x256
 hades.png	96x96

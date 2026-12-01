@@ -108,7 +108,7 @@
 #include "Cave/Entity/Portal.h"
 #include "Cave/Entity/Mole.h"
 #include "Cave/Entity/Fan.h"
-#include "Cave/Entity/God.h"
+#include "Cave/Entity/Angel.h"
 #include "Cave/Entity/Chaos.h"
 #include "Cave/Entity/ChaosExplosion.h"
 #include "Cave/Entity/JimlinShip.h"

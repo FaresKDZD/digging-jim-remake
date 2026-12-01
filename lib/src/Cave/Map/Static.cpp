@@ -23,7 +23,7 @@ void Cave::Map::updateAmoeba(const int& index) {
 
 	// Random chance to create a new amoeba in a given random direction
 	int newAmoebaIndex = getIndex(index, Cave::Entity::getRandomDirection());
-	if (hasTrait(Cave::Entity::Trait::Free, newAmoebaIndex) && Utils::randomInteger(0, 1000) <= m_amoebaGrowthSpeed) {
+	if (canAmoebaSpreadInto(newAmoebaIndex) && Utils::randomInteger(0, 1000) <= m_amoebaGrowthSpeed) {
 		setEntity(newAmoebaIndex, Cave::Entity::Amoeba());
 		m_amobeaIsTrapped &= handleTrappedAmoeba(newAmoebaIndex);
 		m_amoebaGrowthCount++;
@@ -60,9 +60,20 @@ void Cave::Map::updateTimeBomb(const int& index) {
 	updateEntityAnimation(bombIndex);
 }
 
+bool Cave::Map::canAmoebaSpreadInto(const int& index) const {
+	if (!inBounds(index)) return false;
+	// Space / water / surface elixir (Empty), and diggable ground.
+	if (hasTrait(Cave::Entity::Trait::Empty, index)) return true;
+	return Cave::Entity::isAmoebaConsumable(getEntityType(index));
+}
+
 bool Cave::Map::handleTrappedAmoeba(const int& index) {
 	m_amoebaChecked = true;
-	return !isAdjacentTo(index, Cave::Entity::Trait::Free);
+	for (auto direction : Cave::Entity::ALL_DIRECTIONS) {
+		if (canAmoebaSpreadInto(getIndex(index, direction)))
+			return false;
+	}
+	return true;
 }
 
 void Cave::Map::updatePlasma(const int& index) {
@@ -434,7 +445,7 @@ Cave::Entity::Type Cave::Map::pickMimicForm() const {
 	int count = 0;
 	for (int i = 0; i < n && count < 96; ++i) {
 		const Cave::Entity::Type type = W::SUMMON_OPTIONS[i].type;
-		if (type == Cave::Entity::Type::God
+		if (type == Cave::Entity::Type::Angel
 			|| type == Cave::Entity::Type::Chaos
 			|| type == Cave::Entity::Type::Charger
 			|| type == Cave::Entity::Type::Worm

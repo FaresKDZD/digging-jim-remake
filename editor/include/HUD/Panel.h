@@ -62,7 +62,7 @@ namespace HUD::Editor {
         static constexpr int PegulSlotX = 2, PegulSlotY = 22;
         static constexpr int FusionSlotX = 0, FusionSlotY = 26;
         static constexpr int AgentSlotX = 0, AgentSlotY = 40;
-        static constexpr int GodSlotX = 1, GodSlotY = 40;
+        static constexpr int AngelSlotX = 1, AngelSlotY = 40;
         static constexpr int JimlinSlotX = 2, JimlinSlotY = 40;
         static constexpr int PuppeteerSlotX = 0, PuppeteerSlotY = 34;
         static constexpr int SquipusSlotX = 1, SquipusSlotY = 34;
@@ -127,14 +127,14 @@ namespace HUD::Editor {
         /// @brief Switch the Pyrozo palette slot to a variant and select it.
         void setPyrozoType(Cave::Entity::Type type);
 
-        /// @brief True if this palette cell is the shared God/Chaos slot.
-        bool isGodSlot(const int& x, const int& y) const;
+        /// @brief True if this palette cell is the shared Angel/Chaos slot.
+        bool isAngelSlot(const int& x, const int& y) const;
 
-        /// @brief Current God-slot monster painted by the shared palette cell.
-        Cave::Entity::Type getGodType() const { return m_godType; }
+        /// @brief Current Angel-slot monster painted by the shared palette cell.
+        Cave::Entity::Type getAngelType() const { return m_angelType; }
 
-        /// @brief Switch the God palette slot to God or Chaos and select it.
-        void setGodType(Cave::Entity::Type type);
+        /// @brief Switch the Angel palette slot to Angel or Chaos and select it.
+        void setAngelType(Cave::Entity::Type type);
 
         /// @brief True if this palette cell is the shared Soul/Soul Bullet slot.
         bool isSoulSlot(const int& x, const int& y) const;
@@ -422,7 +422,7 @@ namespace HUD::Editor {
         Cave::Entity::Type        m_pegulType    = Cave::Entity::Type::PegulNormo;
         Cave::Entity::Type        m_fusionType   = Cave::Entity::Type::Fusion1;
         Cave::Entity::Type        m_pyrozoType   = Cave::Entity::Type::Pyrozo;
-        Cave::Entity::Type        m_godType      = Cave::Entity::Type::God;
+        Cave::Entity::Type        m_angelType      = Cave::Entity::Type::Angel;
         Cave::Entity::Type        m_soulType     = Cave::Entity::Type::Soul;
         Cave::Entity::Type        m_dirtType     = Cave::Entity::Type::Dirt;
         Cave::Entity::Type        m_mossType     = Cave::Entity::Type::Moss;

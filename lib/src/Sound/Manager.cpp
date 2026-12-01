@@ -21,6 +21,7 @@ void Sound::Manager::loadAllSounds(bool includeMusic) {
     loadSound(Sound::Effect::Drop, "./assets/sounds/Effect/drop.wav");
     loadSound(Sound::Effect::Explosion, "./assets/sounds/Effect/explosion.wav");
     loadSound(Sound::Effect::Land, "./assets/sounds/Effect/land.wav");
+    loadSound(Sound::Effect::SandLand, "./assets/sounds/Effect/sand_land.wav");
     loadSound(Sound::Effect::MagicWall, "./assets/sounds/Effect/magic_wall.wav");
     loadSound(Sound::Effect::Open, "./assets/sounds/Effect/open.wav");
     loadSound(Sound::Effect::Plasma, "./assets/sounds/Effect/plasma.wav");
@@ -41,6 +42,8 @@ void Sound::Manager::loadAllSounds(bool includeMusic) {
     loadSound(Sound::Effect::Sentinel, "./assets/sounds/Effect/sentinal.wav");
     loadSound(Sound::Effect::Plant, "./assets/sounds/Effect/plant.wav");
     loadSound(Sound::Effect::Bubbles, "./assets/sounds/Effect/bubbles.wav");
+    loadSound(Sound::Effect::Soul, "./assets/sounds/Effect/soul.wav");
+    loadSound(Sound::Effect::SoulDeform, "./assets/sounds/Effect/soul_deform.wav");
 
     if (includeMusic)
         loadMusic(Sound::Music::MainMenu, "./assets/sounds/Music/main_menu.wav");
