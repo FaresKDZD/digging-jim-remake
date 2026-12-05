@@ -228,7 +228,21 @@ namespace Cave::Entity {
         Radiozo,
         SoulBulletExplosion,
         HeavenGull,
+        Hydran,
+        Shale,
+        Buoya,
+        Pet,
+        Stone,
+        Flipflop,
+        Questo,
+        SingerDoor,
+        Singer,
+        SingerBlock,
     };
+
+    inline bool isSingerSlotType(Type type) {
+        return type == Type::SingerDoor || type == Type::Singer || type == Type::SingerBlock;
+    }
 
     inline bool isLandmine(Type type) {
         return type == Type::Landmine;
@@ -262,14 +276,15 @@ namespace Cave::Entity {
     inline bool isDirtLike(Type type) {
         return type == Type::Dirt || type == Type::Chum || type == Type::Magma
             || type == Type::Moss || type == Type::Snow || type == Type::Nebula
-            || type == Type::NebulaRegen || type == Type::Sand;
+            || type == Type::NebulaRegen || type == Type::Sand || type == Type::Shale;
     }
 
     /// @brief Diggable ground amoeba may replace when growing (plus Empty/Space/Water).
     inline bool isAmoebaConsumable(Type type) {
         return type == Type::Dirt || type == Type::Sand || type == Type::Snow
             || type == Type::Magma || type == Type::Moss || type == Type::Nebula
-            || type == Type::NebulaRegen || type == Type::Chum || type == Type::Gravel;
+            || type == Type::NebulaRegen || type == Type::Chum || type == Type::Gravel
+            || type == Type::Shale;
     }
 
     inline bool isMacowEgg(Type type) {
@@ -289,6 +304,30 @@ namespace Cave::Entity {
         return type == Type::Pyrozo || type == Type::PyrozoExtinguished
             || type == Type::Hellgull || type == Type::Charia
             || type == Type::Worm || type == Type::WormBody;
+    }
+
+    /// @brief Monsters that do not drown after prolonged time in water.
+    inline bool isWaterDrownImmune(Type type) {
+        switch (type) {
+        case Type::Fish:
+        case Type::Coral:
+        case Type::CoralBud:
+        case Type::Hydran:
+        case Type::Buoya:
+        case Type::Squipus:
+        case Type::Angel:
+        case Type::Chaos:
+        case Type::Charger:
+        case Type::ChargerBody:
+        case Type::Puffer:
+        case Type::PufferBody:
+        case Type::FunnelCrazed:
+        case Type::Soul:
+        case Type::SoulBullet:
+            return true;
+        default:
+            return false;
+        }
     }
 
     inline bool isFireImmune(Type type) {
@@ -353,6 +392,11 @@ namespace Cave::Entity {
 
     inline bool isMossVariant(Type type) {
         return type == Type::Moss || type == Type::Rose;
+    }
+
+    /// @brief Sand palette slot contents (Sand + Stone).
+    inline bool isSandVariant(Type type) {
+        return type == Type::Sand || type == Type::Stone;
     }
 
     inline bool isCosmic(Type type) {
@@ -472,6 +516,8 @@ namespace Cave::Entity {
         case Type::SoulBullet:
         case Type::Radiozo:
         case Type::HeavenGull:
+        case Type::Hydran:
+        case Type::Buoya:
             return true;
         default:
             return false;
@@ -599,6 +645,11 @@ namespace Cave::Entity {
             || type == Type::Jimlin4 || type == Type::JimlinKing;
     }
 
+    /// @brief Jimlin palette slot contents (Jimlin variants + Pet).
+    inline bool isJimlinSlotType(Type type) {
+        return isJimlin(type) || type == Type::Pet;
+    }
+
     inline bool isDiamondTile(Type type) {
         return type == Type::Diamond
             || type == Type::FragileDiamond
@@ -607,7 +658,7 @@ namespace Cave::Entity {
     }
 
     /// @brief Atlas frames for Diamond / Fragile / Breaking / Hollow / Paragon,
-    /// Granite Ore / Ore melt, and CaveGullExplosion (diamond-form burst) —
+    /// Granite Ore / Ore melt, and CaveGullExplosion (diamond-form burst) ?
     /// flag cave-hue absolute-shift (blue pivot would leave these unchanged).
     inline bool isDiamondSpriteTexture(int tex) {
         return (tex >= 16 && tex <= 40)
@@ -632,7 +683,7 @@ namespace Cave::Entity {
         }
     }
 
-    /// @brief Spinel / Hourglass / Emerald / Lapis — fallable, collectible, not inventory or score gems.
+    /// @brief Spinel / Hourglass / Emerald / Lapis ? fallable, collectible, not inventory or score gems.
     inline bool isBonusCollectible(Type type) {
         return type == Type::Spinel
             || type == Type::Hourglass
@@ -657,7 +708,7 @@ namespace Cave::Entity {
     }
 
     inline bool isHuntTarget(Type type) {
-        return isPlayer(type) || isJimlin(type);
+        return isPlayer(type) || isJimlin(type) || type == Type::Pet;
     }
 
     /// @brief Prey Hive Guards chase in their 7x7 detect box (Jim / Jimlins / Predator).

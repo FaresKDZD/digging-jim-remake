@@ -137,6 +137,8 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
         const uint32_t count = readReversedUint32(countBytes);
         const bool isWell = magic[0] == 'W' && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'L';
         const bool isPort = magic[0] == 'P' && magic[1] == 'O' && magic[2] == 'R' && magic[3] == 'T';
+        const bool isQust = magic[0] == 'Q' && magic[1] == 'U' && magic[2] == 'S' && magic[3] == 'T';
+        const bool isBand = magic[0] == 'B' && magic[1] == 'A' && magic[2] == 'N' && magic[3] == 'D';
         const bool isGenm = magic[0] == 'G' && magic[1] == 'E' && magic[2] == 'N' && magic[3] == 'M';
         const bool isBubl = magic[0] == 'B' && magic[1] == 'U' && magic[2] == 'B' && magic[3] == 'L';
         const bool isWatr = magic[0] == 'W' && magic[1] == 'A' && magic[2] == 'T' && magic[3] == 'R';
@@ -148,6 +150,7 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
         const bool isMoss = magic[0] == 'M' && magic[1] == 'O' && magic[2] == 'S' && magic[3] == 'S';
         const bool isRose = magic[0] == 'R' && magic[1] == 'O' && magic[2] == 'S' && magic[3] == 'E';
         const bool isGmut = magic[0] == 'G' && magic[1] == 'M' && magic[2] == 'U' && magic[3] == 'T';
+        const bool isFltr = magic[0] == 'F' && magic[1] == 'L' && magic[2] == 'T' && magic[3] == 'R';
         const bool isCosm = magic[0] == 'C' && magic[1] == 'O' && magic[2] == 'S' && magic[3] == 'M';
         const bool isName = magic[0] == 'N' && magic[1] == 'A' && magic[2] == 'M' && magic[3] == 'E';
         if (isWell) {
@@ -246,6 +249,18 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
                 portal.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
                 caveFile.caves[caveIndex].portals.push_back(portal);
             }
+            else if (isQust) {
+                Cave::PortalRecord quest;
+                quest.index = readReversedUint16(&rec[2]);
+                quest.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
+                caveFile.caves[caveIndex].quests.push_back(quest);
+            }
+            else if (isBand) {
+                Cave::PortalRecord band;
+                band.index = readReversedUint16(&rec[2]);
+                band.packed = static_cast<int32_t>(readReversedUint32(&rec[4]));
+                caveFile.caves[caveIndex].singerBands.push_back(band);
+            }
             else if (isBubl) {
                 Cave::HiveBubbleRecord bubble;
                 bubble.index = readReversedUint16(&rec[2]);
@@ -284,8 +299,18 @@ Cave::File Cave::File::loadFromFile(const std::string& directory, const std::str
             else if (isGmut) {
                 caveFile.caves[caveIndex].properties.genomMutations = readReversedUint32(&rec[4]);
             }
+            else if (isFltr) {
+                // flags (bytes 2–3): intensity 0–100; bytes 4–7: filter mode
+                uint32_t inten = readReversedUint16(&rec[2]);
+                const uint32_t mode = readReversedUint32(&rec[4]);
+                // Legacy FLTR left flags at 0 — treat as full strength when a mode is set.
+                if (inten == 0 && mode != 0) inten = 100;
+                if (inten > 100) inten = 100;
+                caveFile.caves[caveIndex].properties.filterIntensity = inten;
+                caveFile.caves[caveIndex].properties.filterEffect = mode;
+            }
         }
-        if (!isPort && !isGenm && !isBubl && !isWatr && !isElix && !isChum && !isLava && !isPlan && !isMoss && !isRose && !isGmut) break;
+        if (!isPort && !isQust && !isBand && !isGenm && !isBubl && !isWatr && !isElix && !isChum && !isLava && !isPlan && !isMoss && !isRose && !isGmut && !isFltr) break;
     }
 
     return caveFile;
@@ -366,6 +391,10 @@ void Cave::File::saveToFile(const Cave::File& caveFile, const std::string& fullP
     }
     const char portMagic[4] = { 'P', 'O', 'R', 'T' };
     writePackedChunk(file, portMagic, caveFile.caves, &Cave::Data::portals);
+    const char qustMagic[4] = { 'Q', 'U', 'S', 'T' };
+    writePackedChunk(file, qustMagic, caveFile.caves, &Cave::Data::quests);
+    const char bandMagic[4] = { 'B', 'A', 'N', 'D' };
+    writePackedChunk(file, bandMagic, caveFile.caves, &Cave::Data::singerBands);
     {
         uint32_t genomCount = 0;
         for (const auto& cave : caveFile.caves)
@@ -599,6 +628,28 @@ void Cave::File::saveToFile(const Cave::File& caveFile, const std::string& fullP
             bytes[5] = static_cast<char>((chance >> 8) & 0xFF);
             bytes[6] = static_cast<char>((chance >> 16) & 0xFF);
             bytes[7] = static_cast<char>((chance >> 24) & 0xFF);
+            file.write(bytes, 8);
+        }
+    }
+
+    if (chumCount > 0) {
+        const char fltrMagic[4] = { 'F', 'L', 'T', 'R' };
+        file.write(fltrMagic, 4);
+        writeUint32LE(file, 1);
+        writeUint32LE(file, chumCount);
+        for (uint16_t caveIndex = 0; caveIndex < static_cast<uint16_t>(chumCount); ++caveIndex) {
+            char bytes[8] = {};
+            bytes[0] = static_cast<char>(caveIndex & 0xFF);
+            bytes[1] = static_cast<char>((caveIndex >> 8) & 0xFF);
+            const uint16_t inten = static_cast<uint16_t>(
+                caveFile.caves[caveIndex].properties.filterIntensity);
+            bytes[2] = static_cast<char>(inten & 0xFF);
+            bytes[3] = static_cast<char>((inten >> 8) & 0xFF);
+            const uint32_t filter = caveFile.caves[caveIndex].properties.filterEffect;
+            bytes[4] = static_cast<char>(filter & 0xFF);
+            bytes[5] = static_cast<char>((filter >> 8) & 0xFF);
+            bytes[6] = static_cast<char>((filter >> 16) & 0xFF);
+            bytes[7] = static_cast<char>((filter >> 24) & 0xFF);
             file.write(bytes, 8);
         }
     }

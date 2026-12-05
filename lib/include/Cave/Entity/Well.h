@@ -138,6 +138,8 @@ namespace Cave::Entity {
             case Type::Molder:
             case Type::Radiozo:
             case Type::HeavenGull:
+            case Type::Hydran:
+            case Type::Buoya:
                 return true;
             default:
                 return false;
@@ -224,6 +226,8 @@ namespace Cave::Entity {
             { "Molder", Type::Molder },
             { "Radiozo", Type::Radiozo },
             { "Heaven Gull", Type::HeavenGull },
+            { "Hydran", Type::Hydran },
+            { "Buoya", Type::Buoya },
         };
 
     private:

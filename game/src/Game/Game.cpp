@@ -731,6 +731,21 @@ void Game::mainGameLoop() {
         }
     }
 
+    sf::Shader caveFilterShader;
+    bool caveFilterOk = caveFilterShader.loadFromFile(
+        "./assets/shaders/cave_filter.frag", sf::Shader::Type::Fragment);
+    if (caveFilterOk) {
+        caveFilterShader.setUniform("mode", 0.f);
+        caveFilterShader.setUniform("intensity", 1.f);
+        caveFilterShader.setUniform("time", 0.f);
+        caveFilterShader.setUniform("textureSize",
+            sf::Glsl::Vec2(static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT)));
+        caveFilterShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        caveFilterShader.setUniform("viewSize", sf::Glsl::Vec2{
+            static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT) });
+        caveFilterShader.setUniform("pixelBlock", 1.f);
+    }
+
     // Cave post FX ping-pong RT (parasite color blend / water wave).
     sf::RenderTexture parasiteColorRt(sf::Vector2u(SCREEN_WIDTH, SCREEN_HEIGHT));
     parasiteColorRt.setSmooth(false);
@@ -1154,13 +1169,17 @@ void Game::mainGameLoop() {
 
             if (cheatMode()) {
                 if (inputSystem.wasPressed(Input::Action::RestartCave) && !isGameCompleted() && !isGameOver()) {
+                    // Full cave restart — not an emerald death retry.
+                    map.clearEmeraldCheckpoint();
                     map.markForReset();
                 }
                 if (inputSystem.wasPressed(Input::Action::ForwardCave) && !isGameCompleted() && !isGameOver()) {
+                    map.clearEmeraldCheckpoint();
                     nextCave();
                     map.markForReset();
                 }
                 if (inputSystem.wasPressed(Input::Action::BackwardCave) && !isGameCompleted() && !isGameOver()) {
+                    map.clearEmeraldCheckpoint();
                     decrementCaveNumber(1);
                     map.markForReset();
                 }
@@ -1692,9 +1711,45 @@ void Game::mainGameLoop() {
                 rt.setView(camera.view());
                 map.drawLoadingOverlays(rt);
             }
+
+            // Cave post filter on the playfield only — before HUD / lower UI bar.
+            const uint32_t filterMode = getFilterEffect();
+            if (caveFilterOk
+                && filterMode != static_cast<uint32_t>(Cave::FilterEffect::None)
+                && filterMode <= static_cast<uint32_t>(Cave::FilterEffect::Kuwahara)) {
+                rt.display();
+                caveFilterShader.setUniform("mode", static_cast<float>(filterMode));
+                caveFilterShader.setUniform("intensity",
+                    static_cast<float>(std::clamp(getFilterIntensity(), 0u, 100u)) / 100.f);
+                caveFilterShader.setUniform("time", fxTime);
+                caveFilterShader.setUniform("textureSize",
+                    sf::Glsl::Vec2(static_cast<float>(SCREEN_WIDTH), static_cast<float>(SCREEN_HEIGHT)));
+                caveFilterShader.setUniform("pixelBlock",
+                    static_cast<float>(Cave::pixelationBlockSize(getFilterIntensity())));
+                {
+                    const sf::Vector2f c = camera.getCenter();
+                    const sf::Vector2f s = camera.getSize();
+                    caveFilterShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    caveFilterShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                caveFilterShader.setUniform("texture", sf::Shader::CurrentTexture);
+                parasiteColorRt.setView(screenView);
+                parasiteColorRt.clear(sf::Color::Black);
+                {
+                    sf::RenderStates filterStates;
+                    filterStates.shader = &caveFilterShader;
+                    filterStates.blendMode = sf::BlendNone;
+                    parasiteColorRt.draw(sf::Sprite(rt.getTexture()), filterStates);
+                }
+                parasiteColorRt.display();
+
+                rt.setView(screenView);
+                rt.clear(sf::Color::Black);
+                rt.draw(sf::Sprite(parasiteColorRt.getTexture()));
+            }
         }
 
-        // HUD / overlays on the stable camera view.
+        // HUD / overlays on the stable camera view (unfiltered).
         rt.setView(camera.view());
 
         if (m_freeCamera) {
@@ -1729,6 +1784,8 @@ void Game::mainGameLoop() {
         // Inventory draws its own chrome without tint.frag (outline/bg/numbers).
         rt.draw(inventoryMenu, shaderManager.defaultShader());
         rt.draw(levelPanel, shaderManager.defaultShader());
+        rt.setView(camera.view());
+        map.drawQuestoBubbles(rt);
         rt.draw(pauseMenu, shaderManager.defaultShader());
 
         rt.display();
@@ -1913,6 +1970,14 @@ int Game::getSat() const {
 
 int Game::getLum() const {
     return m_caveProperties.lum;
+}
+
+uint32_t Game::getFilterEffect() const {
+    return m_caveProperties.filterEffect;
+}
+
+uint32_t Game::getFilterIntensity() const {
+    return m_caveProperties.filterIntensity;
 }
 
 Cave::Properties Game::getCaveProperties() {

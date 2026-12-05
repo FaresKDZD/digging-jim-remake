@@ -172,7 +172,7 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 	}
 
 	// Bubbled packages soft-land: they fall and settle but never crush.
-	// Dry fish / squipus / patrol soft-land on anything except Jim — sit on top, no kill.
+	// Dry fish / squipus / patrol / hydran soft-land on anything except Jim — sit on top, no kill.
 	// Sleeping Shelled / Sleeper: soft-land on monsters, crush the player.
 	// Coral / compressor never crush on impact (Jim, Jimlin, or monsters).
 	const bool bubbledSoft = isHiveBubbled(index);
@@ -180,7 +180,9 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 	const bool aheadIsPlayer = Cave::Entity::isPlayer(getEntityType(ahead));
 	const bool fishSoft = (fallerType == Cave::Entity::Type::Fish
 			|| fallerType == Cave::Entity::Type::Squipus
-			|| fallerType == Cave::Entity::Type::Patrol)
+			|| fallerType == Cave::Entity::Type::Patrol
+			|| fallerType == Cave::Entity::Type::Hydran
+			|| fallerType == Cave::Entity::Type::Buoya)
 		&& !aheadIsPlayer;
 	const bool coralSoft = fallerType == Cave::Entity::Type::Coral;
 	const bool compressorSoft = fallerType == Cave::Entity::Type::Compressor;
@@ -343,7 +345,7 @@ bool Cave::Map::handleEntityLanding(const int& index, const int& ahead) {
 		crackHotBoulder(ahead);
 
 	if (hasTrait(Cave::Entity::Trait::Crushable, ahead)) {
-		// Bubbled hive packages / dry fish / squipus / patrol settle without crushing.
+		// Bubbled hive packages / dry fish / hydran / squipus / patrol settle without crushing.
 		if (softLand) {
 			playLandSound(false);
 			return false;

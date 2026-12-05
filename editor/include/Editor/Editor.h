@@ -423,6 +423,8 @@ private:
     std::vector<Cave::HiveBubbleRecord> m_clipboardWaterUnders;
     std::vector<Cave::HiveBubbleRecord> m_clipboardElixirSurfaceUnders;
     std::vector<Cave::TrapFullRecord> m_clipboardTrapFulls;
+    std::vector<Cave::PortalRecord> m_clipboardQuests;
+    std::vector<Cave::PortalRecord> m_clipboardSingerBands;
     Cave::Properties m_clipboardProperties{};
 
     bool m_hasSelection = false;
@@ -435,6 +437,8 @@ private:
     std::vector<int32_t> m_selectionGenomPacked;
     std::vector<int32_t> m_selectionTrapPacked;
     std::vector<int32_t> m_selectionTrapLook;
+    std::vector<int32_t> m_selectionQuestoPacked;
+    std::vector<int32_t> m_selectionSingerBand;
 
     // ----------------------------------------------------------------------------------
     // Internal helpers

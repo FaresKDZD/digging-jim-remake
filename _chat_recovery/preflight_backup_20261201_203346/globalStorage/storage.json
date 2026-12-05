@@ -1,0 +1,427 @@
+{
+    "telemetry.macMachineId": "5bdfc3f875d82b14f1d063829cb29fba7dafdcee91de09f38c946d6e9cafa7b7",
+    "telemetry.machineId": "d45549b258afc1bba7a9da0b92d66f1d2e3bd0d5a88f756452263a299db1a8aa",
+    "telemetry.sqmId": "{3DC2E95C-F448-47D9-A9D7-A13EE93FB528}",
+    "telemetry.devDeviceId": "54977f38-f6c1-4578-a266-a80aacdc3c1a",
+    "backupWorkspaces": {
+        "workspaces": [],
+        "folders": [],
+        "emptyWindows": []
+    },
+    "windowControlHeight": 35,
+    "profileAssociations": {
+        "workspaces": {
+            "file:///d%3A/OneDrive/Desktop/games/Digjim/digging-jim-remake": "__default__profile__"
+        },
+        "emptyWindows": {}
+    },
+    "windowsState": {
+        "lastActiveWindow": {
+            "uiState": {
+                "mode": 0,
+                "x": 451,
+                "y": 126,
+                "width": 681,
+                "height": 654,
+                "glassMode": true
+            }
+        },
+        "openedWindows": [],
+        "lastNonExtensionWindowWasOpenOnShutdown": false,
+        "hostedAgentsWindowWasOpenOnShutdown": true,
+        "lastAppActiveAtMs": 1796150006878
+    },
+    "glassSplash": {
+        "baseTheme": "vs-dark",
+        "background": "#191919"
+    },
+    "glass.theme.detectColorScheme": true,
+    "glass.theme.settingsId": "Cursor Dark",
+    "lastKnownMenubarData": {
+        "menus": {
+            "File": {
+                "items": [
+                    {
+                        "id": "glass.newAgentFromKeyboard",
+                        "label": "New &&Agent",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.openWorkspace",
+                        "label": "Open &&Folder",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.newTerminal",
+                        "label": "New &&Terminal",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.newBrowser",
+                        "label": "New &&Browser",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.openIde",
+                        "label": "Open &&IDE",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.settings",
+                        "label": "&&Settings",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.quitApplication",
+                        "label": "E&&xit",
+                        "sourceId": "glassCommandRegistry"
+                    }
+                ]
+            },
+            "View": {
+                "items": [
+                    {
+                        "id": "glass.openFilesTab",
+                        "label": "&&Files",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.openChangesTab",
+                        "label": "&&Changes",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.toggleTerminal",
+                        "label": "&&Terminal",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.openBrowserTab",
+                        "label": "&&Browser",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.toggleConversationMinimap",
+                        "label": "&&Minimap",
+                        "sourceId": "glassCommandRegistry",
+                        "checked": true
+                    },
+                    {
+                        "id": "glass.toggleChatStatusBar",
+                        "label": "&&Status Bar",
+                        "sourceId": "glassCommandRegistry",
+                        "checked": true
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.zoomIn",
+                        "label": "&&Zoom In",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.zoomOut",
+                        "label": "Zoom &&Out",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.zoomReset",
+                        "label": "&&Reset Zoom",
+                        "sourceId": "glassCommandRegistry"
+                    }
+                ]
+            },
+            "Help": {
+                "items": [
+                    {
+                        "id": "glass.openPalette",
+                        "label": "&&Command Palette",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.keybindingHelp",
+                        "label": "&&Keyboard Shortcuts",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.reportIssue",
+                        "label": "Report &&Issue",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.openLicenseUrl",
+                        "label": "View &&License",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.glassMenubarRestartToUpdate",
+                        "label": "Restart to &&Update",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.showAboutCursor",
+                        "label": "&&About Cursor",
+                        "sourceId": "glassCommandRegistry"
+                    }
+                ]
+            },
+            "Edit": {
+                "items": [
+                    {
+                        "id": "glass.osEditUndo",
+                        "label": "&&Undo",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.osEditRedo",
+                        "label": "&&Redo",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.osEditCut",
+                        "label": "Cu&&t",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.osEditCopy",
+                        "label": "&&Copy",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.osEditPaste",
+                        "label": "&&Paste",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.osEditSelectAll",
+                        "label": "Select &&All",
+                        "sourceId": "glassCommandRegistry"
+                    }
+                ]
+            },
+            "GlassNoWindowFile": {
+                "items": [
+                    {
+                        "id": "glass.newAgentFromKeyboard",
+                        "label": "New &&Agent",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.openWorkspace",
+                        "label": "Open &&Folder",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "cursor.openOrFocusGlassWindow",
+                        "label": "New Agents Window",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.newTerminal",
+                        "label": "New &&Terminal",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "glass.newBrowser",
+                        "label": "New &&Browser",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.openIde",
+                        "label": "Open &&IDE",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.settings",
+                        "label": "&&Settings",
+                        "sourceId": "glassCommandRegistry"
+                    },
+                    {
+                        "id": "vscode.menubar.separator"
+                    },
+                    {
+                        "id": "glass.quitApplication",
+                        "label": "E&&xit",
+                        "sourceId": "glassCommandRegistry"
+                    }
+                ]
+            }
+        },
+        "keybindings": {
+            "glass.newAgentFromKeyboard": {
+                "label": "Ctrl+N",
+                "userSettingsLabel": "ctrl+n"
+            },
+            "glass.openWorkspace": {
+                "label": "Ctrl+O",
+                "userSettingsLabel": "ctrl+o"
+            },
+            "glass.newTerminal": {
+                "label": "Ctrl+Shift+`",
+                "userSettingsLabel": "ctrl+shift+`"
+            },
+            "glass.openIde": {
+                "label": "Ctrl+Shift+N",
+                "userSettingsLabel": "ctrl+shift+n"
+            },
+            "glass.settings": {
+                "label": "Ctrl+,",
+                "userSettingsLabel": "ctrl+,"
+            },
+            "glass.openFilesTab": {
+                "label": "Ctrl+G",
+                "userSettingsLabel": "ctrl+g"
+            },
+            "glass.openChangesTab": {
+                "label": "Ctrl+E",
+                "userSettingsLabel": "ctrl+e"
+            },
+            "glass.toggleTerminal": {
+                "label": "Ctrl+J",
+                "userSettingsLabel": "ctrl+j"
+            },
+            "glass.openBrowserTab": {
+                "label": "Ctrl+Shift+B",
+                "userSettingsLabel": "ctrl+shift+b"
+            },
+            "glass.zoomIn": {
+                "label": "Ctrl+=",
+                "userSettingsLabel": "ctrl+="
+            },
+            "glass.zoomOut": {
+                "label": "Ctrl+-",
+                "userSettingsLabel": "ctrl+-"
+            },
+            "glass.zoomReset": {
+                "label": "Ctrl+0",
+                "userSettingsLabel": "ctrl+0"
+            },
+            "glass.openPalette": {
+                "label": "Ctrl+K",
+                "userSettingsLabel": "ctrl+k"
+            },
+            "glass.keybindingHelp": {
+                "label": "Ctrl+Shift+/",
+                "userSettingsLabel": "ctrl+shift+/"
+            },
+            "glass.osEditUndo": {
+                "label": "Ctrl+Z",
+                "userSettingsLabel": "ctrl+z"
+            },
+            "glass.osEditRedo": {
+                "label": "Ctrl+Y",
+                "userSettingsLabel": "ctrl+y"
+            },
+            "glass.osEditCut": {
+                "label": "Ctrl+X",
+                "userSettingsLabel": "ctrl+x"
+            },
+            "glass.osEditCopy": {
+                "label": "Ctrl+C",
+                "userSettingsLabel": "ctrl+c"
+            },
+            "glass.osEditPaste": {
+                "label": "Ctrl+V",
+                "userSettingsLabel": "ctrl+v"
+            },
+            "glass.osEditSelectAll": {
+                "label": "Ctrl+A",
+                "userSettingsLabel": "ctrl+a"
+            },
+            "cursor.openOrFocusGlassWindow": {
+                "label": "Ctrl+Alt+N",
+                "userSettingsLabel": "ctrl+alt+n"
+            }
+        }
+    },
+    "theme": "vs-dark",
+    "themeBackground": "#191919",
+    "windowSplash": {
+        "zoomLevel": 0,
+        "baseTheme": "vs-dark",
+        "colorInfo": {
+            "foreground": "#f5f5f5",
+            "background": "#191919",
+            "editorBackground": "#191919",
+            "titleBarBackground": "#141414",
+            "titleBarBorder": "rgba(245, 245, 245, 0.08)",
+            "activityBarBackground": "#141414",
+            "sideBarBackground": "#141414",
+            "sideBarBorder": "rgba(245, 245, 245, 0.08)",
+            "statusBarBackground": "#141414",
+            "statusBarBorder": "rgba(245, 245, 245, 0.08)",
+            "statusBarNoFolderBackground": "#141414"
+        },
+        "layoutInfo": {
+            "sideBarSide": "left",
+            "editorPartMinWidth": 220,
+            "titleBarHeight": 35,
+            "activityBarWidth": 0,
+            "sideBarWidth": 300,
+            "auxiliarySideBarWidth": 633,
+            "statusBarHeight": 22,
+            "windowBorder": false
+        }
+    },
+    "lifecycle.lastShutdownJoinerTimings": {
+        "agentHostImport": 6,
+        "extHostStarter": 6,
+        "instanceLockfile": 8,
+        "molten": 13,
+        "applicationStorage": 26
+    },
+    "lifecycle.lastShutdownCompletedAt": 1796147088804,
+    "windowSplashWorkspaceOverride": {
+        "layoutInfo": {
+            "auxiliarySideBarWidth": [
+                633,
+                [
+                    "35c431f394e6f353160a3a7f74f9b5cf"
+                ]
+            ]
+        }
+    }
+}

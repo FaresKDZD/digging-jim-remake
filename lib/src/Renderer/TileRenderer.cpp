@@ -9,6 +9,7 @@
 #include "Cave/Entity/Caterpillar.h"
 #include "Cave/Entity/Compressor.h"
 #include "Cave/Entity/Fish.h"
+#include "Cave/Entity/Pet.h"
 #include "Cave/Entity/Patrol.h"
 #include "Cave/Entity/GallopEgg.h"
 #include "Cave/Entity/GallopQueen.h"
@@ -195,10 +196,24 @@ void Renderer::TileRenderer::updateTexture(const std::vector<Cave::Entity::Base>
             const bool isFishColored = fishLookPacked != 0;
             const sf::Color fishTint = isFishColored
                 ? Cave::Entity::Fish::spriteTint(fishLookPacked) : sf::Color::White;
+            const int petLookPacked = [&]() -> int {
+                if (Cave::Entity::Pet::hasLook(entity))
+                    return entity.spawnCredit;
+                if (entity.homeIndex != -1
+                    && (entity.homeIndex & Cave::Entity::Pet::LOOK_VALID) != 0)
+                    return entity.homeIndex;
+                return 0;
+            }();
+            const bool isPetColored = petLookPacked != 0;
+            const sf::Color petTint = isPetColored
+                ? Cave::Entity::Pet::spriteTint(petLookPacked) : sf::Color::White;
             auto tintForTex = [&](int tex) -> sf::Color {
                 if (isFishColored && tex != Cave::Entity::NO_TEXTURE_INDEX
                     && Cave::Entity::Fish::isFishTexture(tex))
                     return fishTint;
+                if (isPetColored && tex != Cave::Entity::NO_TEXTURE_INDEX
+                    && Cave::Entity::Pet::isPetTexture(tex))
+                    return petTint;
                 if (hasJimBuff && tex != Cave::Entity::NO_TEXTURE_INDEX
                     && Cave::Entity::Jim::isJimTexture(tex))
                     return jimTint;

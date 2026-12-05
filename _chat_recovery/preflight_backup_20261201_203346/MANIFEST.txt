@@ -1,0 +1,9 @@
+﻿workspace|state.vscdb|450560|2026-12-01T16:12:20.1563394Z
+workspace|state.vscdb-wal|0|2026-12-01T18:14:36.6024799Z
+workspace|state.vscdb-shm|32768|2026-12-01T18:22:49.5835385Z
+workspace|workspace.json|79|2026-09-17T22:04:31.9031125Z
+global|state.vscdb|9699545088|2026-12-01T17:44:48.8002093Z
+global|state.vscdb-wal|16512|2026-12-01T17:55:39.1828835Z
+global|state.vscdb-shm|32768|2026-12-01T17:55:38.9049196Z
+global|storage.json|15277|2026-12-01T18:33:26.9902541Z
+global|conversation-search.db|708608|2026-12-01T06:22:19.1966704Z

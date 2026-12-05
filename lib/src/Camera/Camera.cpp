@@ -59,8 +59,11 @@ void Camera::setCentre(sf::Vector2f location) {
     else
         location.y = std::clamp(location.y, halfSize.y, m_bounds.y - halfSize.y);
 
-    location.x = std::round(location.x);
-    location.y = std::round(location.y);
+    // Snap to scroll quantum (1 = every pixel; larger = phase-lock mosaics / present scale).
+    const float qx = static_cast<float>(std::max(1u, m_scrollQuantum.x));
+    const float qy = static_cast<float>(std::max(1u, m_scrollQuantum.y));
+    location.x = std::round(location.x / qx) * qx;
+    location.y = std::round(location.y / qy) * qy;
 
     if (m_bounds.x > size.x)
         location.x = std::clamp(location.x, halfSize.x, m_bounds.x - halfSize.x);

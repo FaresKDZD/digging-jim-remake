@@ -230,6 +230,7 @@ namespace Cave::Entity {
             { "3", Type::Jimlin3 },
             { "4", Type::Jimlin4 },
             { "King", Type::JimlinKing },
+            { "Pet", Type::Pet },
         };
 
     private:

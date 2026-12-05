@@ -27,16 +27,22 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 	const bool dug = Cave::Entity::isDirtLike(destTypeBefore);
 	const bool dugNebula = destTypeBefore == Cave::Entity::Type::Nebula
 		|| destTypeBefore == Cave::Entity::Type::NebulaRegen;
+	const bool dugShale = destTypeBefore == Cave::Entity::Type::Shale;
+	const int shaleDigTex = dugShale
+		? caveEntities[destinationIndex].getCurrentTextureIndex() : -1;
+	const int shaleDigRot = dugShale
+		? Cave::Entity::Shale::rotationDegrees(caveEntities[destinationIndex]) : 0;
 
 	Cave::Entity::Animation sourceAnimation = caveEntities[sourceIndex].getAnimation();
 	const bool destWasSurfaceElixir = destTypeBefore == Cave::Entity::Type::Elixir
 		&& isElixirSurface(destinationIndex);
 	const bool destWasPassableGate = isPassableGate(destinationIndex);
-	// Water / surface elixir / open gates draw via overlay — never crop host frames
-	// into the slide wedge (keeps Soul / monsters under Well-style restamps too).
+	const bool destWasFlipflop = isPassableFlipflop(destinationIndex);
+	// Water / surface elixir / open gates / shale draw via overlay — never crop host
+	// frames into the slide wedge (shale keeps its rotation on the dig ghost).
 	Cave::Entity::Animation destinationAnimation =
 		(destTypeBefore == Cave::Entity::Type::Water || destWasSurfaceElixir
-			|| destWasPassableGate)
+			|| destWasPassableGate || destWasFlipflop || dugShale)
 		? Cave::Entity::Space().getAnimation()
 		: caveEntities[destinationIndex].getAnimation();
 	const Cave::Entity::Type sourceType = getEntityType(sourceIndex);
@@ -47,7 +53,11 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 	const int fishLook = (sourceType == Cave::Entity::Type::Fish
 		&& Cave::Entity::Fish::hasLook(caveEntities[sourceIndex]))
 		? caveEntities[sourceIndex].spawnCredit : 0;
-	const int ghostLook = genomLook != 0 ? genomLook : fishLook;
+	const int petLook = (sourceType == Cave::Entity::Type::Pet
+		&& Cave::Entity::Pet::hasLook(caveEntities[sourceIndex]))
+		? caveEntities[sourceIndex].spawnCredit : 0;
+	const int ghostLook = genomLook != 0 ? genomLook
+		: (fishLook != 0 ? fishLook : petLook);
 
 	const bool moveBubble = isHiveBubbled(sourceIndex);
 
@@ -113,6 +123,15 @@ bool Cave::Map::moveEntityTo(const int& sourceIndex, const int& destinationIndex
 	// Walk-dig into nebula (Jim / Jimlin / monster): regen after the digger leaves.
 	if (dugNebula)
 		scheduleNebulaRegen(destinationIndex);
+	if (dugShale && shaleDigTex != Cave::Entity::NO_TEXTURE_INDEX) {
+		const size_t n = static_cast<size_t>(width * height);
+		if (m_shaleDigTex.size() != n) {
+			m_shaleDigTex.assign(n, -1);
+			m_shaleDigRot.assign(n, 0);
+		}
+		m_shaleDigTex[static_cast<size_t>(destinationIndex)] = shaleDigTex;
+		m_shaleDigRot[static_cast<size_t>(destinationIndex)] = shaleDigRot;
+	}
 
 	return true;
 }
@@ -284,7 +303,10 @@ bool Cave::Map::pushEntityTo(const int& sourceIndex, const int& pushedIndex, con
 		? caveEntities[pushedIndex].spawnCredit
 		: ((pushedLookType == Cave::Entity::Type::Fish
 			&& Cave::Entity::Fish::hasLook(caveEntities[pushedIndex]))
-			? caveEntities[pushedIndex].spawnCredit : 0);
+			? caveEntities[pushedIndex].spawnCredit
+			: ((pushedLookType == Cave::Entity::Type::Pet
+				&& Cave::Entity::Pet::hasLook(caveEntities[pushedIndex]))
+				? caveEntities[pushedIndex].spawnCredit : 0));
 
 	const bool pushBubble = isHiveBubbled(pushedIndex);
 	const Cave::Entity::Type sourceType = getEntityType(sourceIndex);

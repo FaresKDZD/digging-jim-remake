@@ -111,7 +111,7 @@ namespace Cave {
          * @param properties Pointer to the cave properties (width, height, timings, etc.).
          * @param tileData Vector of raw tile identifiers used to populate cave entities.
          */
-        void generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells = {}, const std::vector<Cave::PortalRecord>& portals = {}, const std::vector<Cave::CosmicRecord>& cosmics = {}, const std::vector<Cave::GenomRecord>& genoms = {}, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles = {}, const std::vector<Cave::HiveBubbleRecord>& waterUnders = {}, const std::vector<Cave::TrapFullRecord>& trapFulls = {}, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders = {});
+        void generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells = {}, const std::vector<Cave::PortalRecord>& portals = {}, const std::vector<Cave::CosmicRecord>& cosmics = {}, const std::vector<Cave::GenomRecord>& genoms = {}, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles = {}, const std::vector<Cave::HiveBubbleRecord>& waterUnders = {}, const std::vector<Cave::TrapFullRecord>& trapFulls = {}, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders = {}, const std::vector<Cave::PortalRecord>& quests = {}, const std::vector<Cave::PortalRecord>& singerBands = {});
 
         /**
          * @brief Updates the cave state and its entities.
@@ -144,6 +144,8 @@ namespace Cave {
 
         /// @brief Write id/link settings for every Portal currently on the map.
         void collectPortalRecords(std::vector<Cave::PortalRecord>& out) const;
+        void collectQuestoRecords(std::vector<Cave::PortalRecord>& out) const;
+        void collectSingerBandRecords(std::vector<Cave::PortalRecord>& out) const;
 
         /// @brief Write cosmic job limits for every Singularity currently on the map.
         void collectCosmicRecords(std::vector<Cave::CosmicRecord>& out) const;
@@ -254,6 +256,12 @@ namespace Cave {
 
         /// @brief True if a latest-emerald checkpoint is armed for death respawns.
         bool hasEmeraldCheckpoint() const { return m_emeraldCheckpoint.active; }
+        /// @brief Disarm emerald checkpoint (level clear / leaving the cave). Death respawn only.
+        void clearEmeraldCheckpoint() {
+            m_emeraldCheckpoint = {};
+            m_emeraldSkipIntro = false;
+            m_cameraStartOverride = OUT_OF_BOUNDS_INDEX;
+        }
         /// @brief After Fail→End cover + life cost: restore checkpoint map under Load uncover.
         /// Keeps the checkpoint armed (latest emerald). Returns false if none armed.
         bool applyEmeraldCheckpointReload();
@@ -454,6 +462,8 @@ namespace Cave {
         void noteInventoryCollect(Cave::Entity::Type type);
         /// @brief Collect a Buildit, stacking by type (trapLook = absolute frame on new stacks).
         void noteInventoryCollectBuildit(int variant);
+        /// @brief Collect a Pet into its own inventory row (trapLook = packed Pet look; never stacks).
+        void noteInventoryCollectPet(int look);
         void noteInventoryCollectTrap(const FullTrapPayload& payload);
         void pruneInventoryOrder();
         /// @brief Pour later same-kind stacks into earlier incomplete ones (up to STACK_MAX).
@@ -493,9 +503,16 @@ namespace Cave {
         int getJimInvincibleFrames() const;
 
         int nearestJimIndex(const int& from) const;
+        /// @brief Nearest Jim / piloted Jimlin ship (excludes Jimlins and Pets).
+        int nearestPlayerIndex(const int& from) const;
         /// @brief Nearest Jim / Jimlin / Predator for Hive Guard chase.
         int nearestHiveGuardPrey(const int& from) const;
         void noteJimMoved(const int& dest);
+
+        /// @brief Speech bubbles, drawn in the cave camera after the inventory UI.
+        void drawQuestoBubbles(sf::RenderTarget& target) const;
+        /// @brief A monster of this type was destroyed. Kill quests tick down.
+        void noteQuestoKill(Cave::Entity::Type type);
 
     private:
         // -------------
@@ -999,6 +1016,7 @@ namespace Cave {
 
         /// @brief Pushing against a vault button plays its press and opens private gates.
         bool handleJimPushVaultButton(const int& index, const int& inFront);
+        bool handleJimPushSingerBlock(const int& index, const int& inFront);
 
         /**
          * @brief Handles Jim opening or closing an adjacent gate with Space.
@@ -1136,15 +1154,15 @@ namespace Cave {
         bool isImpactFreezeImmune(Cave::Entity::Type type) const;
         /// @brief True if a creature can breathe at this cell (air, surface water, gate, ship).
         bool isJimBreathable(const int& index) const;
-        /// @brief Advance Jim + Jimlin underwater breath / refill; drowns at max.
+        /// @brief Advance Jim + Jimlin + Pet underwater breath / refill; drowns at max.
         void updateJimBreath();
         /// @brief Breath overlay frame for Jim 0..9, or -1 if hidden.
         int jimBreathOverlayFrame() const;
-        /// @brief True if this Jimlin has about 2s of breath left (9th overlay frame).
+        /// @brief True if this Jimlin/Pet has about 2s of breath left (9th overlay frame).
         bool jimlinBreathCritical(const int& index) const;
         /// @brief Nearest reachable breathable cell for a drowning Jimlin.
         int pickJimlinBreathableGoal(const int& index) const;
-        /// @brief Per-creature breath meter (moves with stuckTicks id for Jimlins).
+        /// @brief Per-creature breath meter (moves with stuckTicks id for Jimlins / Pets).
         struct BreathMeter {
             int spent = 0;
             int lastDive = 0;
@@ -1272,6 +1290,43 @@ namespace Cave {
          * @param index The entity index of the Protozo.
          */
         void updateProtoza(const int& index);
+        /// @brief Protozo left-hand walk, but only into water. Dry Hydran falls.
+        void updateHydran(const int& index);
+        /// @brief Float to water surface, then horizontal lagged Jim hunt. Dry Buoya falls soft.
+        void updateBuoya(const int& index);
+        /// @brief Stay near Jim (9x9): dig/path home, bodyguard, rescue, breath flee.
+        void updatePet(const int& index);
+        /// @brief Idle blink and 9x9 speech reaction. Runs every logic frame.
+        void updateQuestos();
+        /// @brief Advance a solid/passable Flipflop. Covered copies are ticked separately.
+        void updateFlipflop(const int& index);
+        void updateCoveredFlipflops();
+        bool isPassableFlipflop(const int& index) const;
+        bool restoreCoveredFlipflop(const int& index);
+        /// @brief Random Empty cell within Chebyshev radius of center (for Pet stay-zone wander).
+        int pickRandomEmptyNear(const int& self, const int& center, int chebRadius) const;
+        /// @brief Nearest reachable breathable cell for a drowning Pet (Empty/dirt path).
+        int pickPetBreathableGoal(const int& index) const;
+        /// @brief Empty or diggable ground the Pet may step into.
+        bool petCellWalkable(const int& cell) const;
+        /// @brief Move Pet into Empty/dirt (digs dirt-like tiles).
+        bool tryMovePet(const int& index, Cave::Entity::Direction direction);
+        /// @brief BFS through Empty + dirt toward goal (first step only onto walkable cells).
+        Cave::Entity::Direction findPathForPet(const int& index, const int& goal);
+        /// @brief Path+step toward goal: prefer Empty, else dig path.
+        bool petTryStepToward(const int& index, const int& goal);
+        /// @brief True when Jim has no walk/dig/push escape and an adjacent boulder blocks him.
+        bool petJimIsStuck(const int& jim) const;
+        /// @brief True if a 3x3 blast at origin does not cover Jim.
+        bool petBlastSafeForJim(const int& origin, const int& jim) const;
+        /// @brief Stand cell for a Jim-safe blast that clears a hindering boulder, or OOB.
+        int findPetRescueSeat(const int& pet, const int& jim) const;
+        /// @brief Nearest monster near Jim within Pet::THREAT_RADIUS, or OOB.
+        int findPetThreatNearJim(const int& jim) const;
+        /// @brief Preferred bodyguard cell between Jim and threat (Empty/dirt).
+        int findPetBodyguardCell(const int& jim, const int& threat) const;
+        /// @brief 3x3 self-destruct that skips Jim's cell.
+        void createPetRescueExplosion(const int& origin, const int& jim);
         void updateRadiozo(const int& index);
         /// @brief True if this cell blocks Radiozo Empty walks (treat as wall).
         bool isRadiozoWall(const int& cell) const;
@@ -1446,6 +1501,18 @@ namespace Cave {
         void updateButterflyRelease(const int& index);
         void updateButterfly(const int& index);
         void updateJelly(const int& index);
+        void updateSinger(const int& index);
+        /// @brief While singing or listening, step to the nearest empty cell outside every singer-block 3x3.
+        void singerStepClearOfBlocks(const int& index);
+        void updateSingerBlocks();
+        void playSingerNote(int note, float seconds = 0.5f);
+        void pulseSingerBlocks(int note, int band);
+        int nearestHeardSinger(int from, int band) const;
+        void beginSingerListen(int singerIndex);
+        void failSingerListen(int singerIndex);
+        void solveSinger(int singerIndex);
+        bool singerEnterDoor(int index, int door, const Cave::Entity::Direction& dir);
+        int findSingerDoor(int from) const;
         void updateMolder(const int& index);
         void updateSoulBullet(const int& index);
         /// @brief Chase AI for a SoulBullet living under a solid at this cell.
@@ -2284,6 +2351,8 @@ namespace Cave {
          * @return true if the enemy was destroyed, false otherwise.
          */
         bool handleEnemyDeath(const int& index);
+        /// @brief Non-aquatic monsters drown after 5s in water (8 ticks/sec).
+        bool handleMonsterWaterDrown(const int& index);
         bool isAdjacentToJimlin(const int& index) const;
         
         /**
@@ -2442,8 +2511,8 @@ namespace Cave {
         /**
          * @brief Updates the behavior of TNT.
          *
-         * TNT explodes if a detonator has been triggered; otherwise,
-         * it behaves like a fallable entity and follows normal falling/landing rules.
+         * TNT explodes if a detonator has been triggered. A box caught in another
+         * box's blast still explodes on its own. Otherwise it falls like a boulder.
          *
          * @param index The entity index of the TNT.
          */
@@ -2867,10 +2936,38 @@ namespace Cave {
             int tox = 0, toy = 0, tow = 32, toh = 32;
             /// @brief Vertex/sprite tint (Fish / Genom trap underlays).
             sf::Color tint = sf::Color::White;
-            /// @brief Clockwise degrees (0/90/180/270) for Quasar body/beam overlays.
+            /// @brief Clockwise degrees (0/90/180/270) for Quasar body/beam / Shale overlays.
             int rot = 0;
         };
+        /// @brief Rotated Shale tiles (Space underlay hides the unrotated frame).
+        std::vector<WaterDraw> m_shaleDraws;
+        /// @brief Dig-slide shale ghost texture while someone digs into shale (-1 = none).
+        std::vector<int> m_shaleDigTex;
+        /// @brief Dig-slide shale ghost rotation degrees matching m_shaleDigTex.
+        std::vector<int> m_shaleDigRot;
         std::vector<WaterDraw> m_waterDraws;
+        /// @brief Passable Flipflop hidden under an occupant, drawn beneath the tile layer.
+        std::vector<WaterDraw> m_flipflopDraws;
+        /// @brief Speech bubbles drawn above the cave and the inventory (world center + 0..1 scale).
+        struct QuestoBubble {
+            float x = 0.f;
+            float y = 0.f;
+            float scale = 0.f;
+            int index = -1;
+        };
+        std::vector<QuestoBubble> m_questoBubbles;
+        /// @brief Questo stashed while a delivery slides onto its cell with a normal into-transition.
+        std::vector<Cave::Entity::Base> m_questoCover;
+        /// @brief Singer door drawn over the singer who stepped into that cell.
+        std::vector<Cave::Entity::Base> m_singerDoorOver;
+        struct SingerBlockSnap {
+            int frame = 0;
+            int mode = 0;
+            bool valid = false;
+        };
+        /// @brief Block poses taken when a listen attempt starts. Restored on a miss.
+        std::vector<SingerBlockSnap> m_singerBlockSnap;
+        int m_singerListenIndex = -1;
         /// @brief Lava cells for the liquid-wave B-channel mask (world px; frame unused).
         std::vector<WaterDraw> m_lavaDraws;
         /// @brief Nebula cells for the nebula color-wave mask (world px; frame unused).

@@ -16,6 +16,149 @@ void Cave::Map::updateProtoza(const int& index) {
 	tryWallFollowEmpty(index, false);
 }
 
+void Cave::Map::updateHydran(const int& index) {
+	if (getEntityType(index) != Cave::Entity::Type::Hydran) return;
+
+	// Out of water: no swim. Fall and settle; Slippery so fallables slide off.
+	if (!isWaterCell(index)) {
+		caveEntities[index].addTrait(Cave::Entity::Trait::Slippery);
+		if (editorIdle()) {
+			updateEntityAnimation(index);
+			return;
+		}
+		if (handleEnemyDeath(index)) return;
+		updateFallableEntity(index);
+		return;
+	}
+
+	caveEntities[index].removeTrait(Cave::Entity::Trait::Slippery);
+
+	// Entered water while falling: settle, then resume swimming.
+	if (!isHiveBubbled(index)
+		&& (getEntityFalling(index) || caveEntities[index].fallPending
+			|| caveEntities[index].airborne)) {
+		setEntityFalling(index, false);
+		caveEntities[index].fallPending = false;
+		caveEntities[index].airborne = false;
+		setEntityMoving(index, false);
+	}
+
+	if (handleEnemyBasicUpdate(index)) return;
+
+	Cave::Entity::Direction facing = getEntityDirection(index);
+	if (facing != Cave::Entity::Direction::LEFT
+		&& facing != Cave::Entity::Direction::RIGHT
+		&& facing != Cave::Entity::Direction::UP
+		&& facing != Cave::Entity::Direction::DOWN) {
+		facing = Cave::Entity::getRandomDirection();
+		setEntityDirection(index, facing);
+	}
+
+	// Protozo left-hand arc, but a step is legal only when the cell is water.
+	const auto arc = anticlockwiseArc(facing);
+	for (int i = 0; i < 3; ++i) {
+		const int dest = getIndex(index, arc[static_cast<size_t>(i)]);
+		if (isWaterCell(dest) && tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[static_cast<size_t>(i)]))
+			return;
+	}
+	if (!getEntityMoving(index)) {
+		const int dest = getIndex(index, arc[3]);
+		if (isWaterCell(dest) && tryMoveEnemy(index, Cave::Entity::Trait::Empty, arc[3]))
+			return;
+	}
+	setEntityMoving(index, false);
+}
+
+void Cave::Map::updateBuoya(const int& index) {
+	using B = Cave::Entity::Buoya;
+	if (getEntityType(index) != Cave::Entity::Type::Buoya) return;
+
+	// Out of water: fall / soft-land; Slippery so fallables slide off.
+	if (!isWaterCell(index)) {
+		caveEntities[index].addTrait(Cave::Entity::Trait::Slippery);
+		caveEntities[index].spawnCredit = -1;
+		caveEntities[index].dutyTicks = 0;
+		if (editorIdle()) {
+			updateEntityAnimation(index);
+			return;
+		}
+		if (handleEnemyDeath(index)) return;
+		updateFallableEntity(index);
+		return;
+	}
+
+	caveEntities[index].removeTrait(Cave::Entity::Trait::Slippery);
+
+	// Entered water while falling: settle, then resume floating / hunting.
+	if (!isHiveBubbled(index)
+		&& (getEntityFalling(index) || caveEntities[index].fallPending
+			|| caveEntities[index].airborne)) {
+		setEntityFalling(index, false);
+		caveEntities[index].fallPending = false;
+		caveEntities[index].airborne = false;
+		setEntityMoving(index, false);
+	}
+
+	updateEntityAnimation(index);
+	if (editorIdle()) return;
+	if (handleEnemyDeath(index)) return;
+
+	// Advance the Jim-column lag on wall-clock even while sliding, so the delay
+	// stays a true 0.4s and does not stack with move transitions.
+	const int prey = nearestJimIndex(index);
+	int& huntX = caveEntities[index].spawnCredit;
+	int& lagDeadline = caveEntities[index].dutyTicks;
+	if (inBounds(prey)) {
+		const int jimX = prey % width;
+		if (huntX < 0 || huntX >= width) {
+			huntX = jimX;
+			lagDeadline = 0;
+		}
+		else if (jimX != huntX) {
+			if (lagDeadline <= 0)
+				lagDeadline = static_cast<int>(globalCounter) + B::LAG_FRAMES;
+			else if (static_cast<int>(globalCounter) - lagDeadline >= 0)
+				huntX = jimX;
+		}
+		else {
+			lagDeadline = 0;
+		}
+	}
+
+	if (getEntityTransitioning(index)) return;
+
+	// Rise to the water surface before hunting.
+	if (!isWaterSurface(index)) {
+		const int above = getIndex(index, Cave::Entity::Direction::UP);
+		if (isWaterCell(above)
+			&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::UP))
+			return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (!inBounds(prey) || huntX < 0 || huntX >= width) {
+		setEntityMoving(index, false);
+		return;
+	}
+
+	const int myX = index % width;
+	if (myX < huntX) {
+		const int dest = getIndex(index, Cave::Entity::Direction::RIGHT);
+		if (isWaterCell(dest)
+			&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::RIGHT))
+			return;
+	}
+	else if (myX > huntX) {
+		const int dest = getIndex(index, Cave::Entity::Direction::LEFT);
+		if (isWaterCell(dest)
+			&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, Cave::Entity::Direction::LEFT))
+			return;
+	}
+
+	setEntityMoving(index, false);
+}
+
 bool Cave::Map::isRadiozoWall(const int& cell) const {
 	if (!inBounds(cell)) return true;
 	const Cave::Entity::Type t = getEntityType(cell);
@@ -3855,6 +3998,854 @@ Cave::Entity::Direction Cave::Map::findPathThroughEmpty(const int& index, const 
 void Cave::Map::updateJelly(const int& index) {
 	if (handleEnemyBasicUpdate(index)) return;
 	wanderTowardRandomEmpty(index, Cave::Entity::Jelly::HOLD_TICKS);
+}
+
+void Cave::Map::playSingerNote(int note, float seconds) {
+	if (!m_game || seconds <= 0.f) return;
+	note = Cave::Entity::SingerBlock::clampNote(note);
+	m_game->soundManager.playSlice(Sound::Effect::SingingNotes, note * 0.5f, seconds);
+}
+
+void Cave::Map::pulseSingerBlocks(int note, int band) {
+	note = Cave::Entity::SingerBlock::clampNote(note);
+	band = Cave::Entity::clampSingerBand(band);
+	const int cells = width * height;
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::SingerBlock) continue;
+		if (Cave::Entity::singerBand(caveEntities[i]) != band) continue;
+		if (Cave::Entity::SingerBlock::note(caveEntities[i]) != note) continue;
+		Cave::Entity::SingerBlock::beginFull(caveEntities[i]);
+	}
+}
+
+void Cave::Map::updateSingerBlocks() {
+	if (editorIdle()) return;
+	const int cells = width * height;
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::SingerBlock) continue;
+		Cave::Entity::SingerBlock::advance(caveEntities[i]);
+	}
+}
+
+int Cave::Map::nearestHeardSinger(int from, int band) const {
+	using S = Cave::Entity::Singer;
+	if (!inBounds(from)) return OUT_OF_BOUNDS_INDEX;
+	const int fx = from % width;
+	const int fy = from / width;
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0;
+	const int cells = width * height;
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::Singer) continue;
+		const auto& e = caveEntities[static_cast<size_t>(i)];
+		if (!S::hasHeard(e)) continue;
+		if (Cave::Entity::singerBand(e) != band) continue;
+		const int mode = S::mode(e);
+		if (mode == S::MODE_WRONG || mode == S::MODE_CORRECT
+			|| mode == S::MODE_IDLE_OK || mode == S::MODE_IN_DOOR)
+			continue;
+		const int dx = (i % width) - fx;
+		const int dy = (i / width) - fy;
+		const int dist = dx * dx + dy * dy;
+		if (best == OUT_OF_BOUNDS_INDEX || dist < bestDist) {
+			best = i;
+			bestDist = dist;
+		}
+	}
+	return best;
+}
+
+void Cave::Map::beginSingerListen(int singerIndex) {
+	using S = Cave::Entity::Singer;
+	if (!inBounds(singerIndex) || getEntityType(singerIndex) != Cave::Entity::Type::Singer) return;
+	const int cells = width * height;
+	m_singerBlockSnap.assign(static_cast<size_t>(cells), {});
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::SingerBlock) continue;
+		auto& snap = m_singerBlockSnap[static_cast<size_t>(i)];
+		snap.valid = true;
+		snap.frame = caveEntities[i].animation().currentFrame;
+		snap.mode = caveEntities[i].extra;
+	}
+	m_singerListenIndex = singerIndex;
+	auto& e = caveEntities[singerIndex];
+	S::showListen(e);
+	e.extra = 0;
+	e.stuckTicks = 0;
+	e.targetIndex = -1;
+	setEntityMoving(singerIndex, false);
+}
+
+void Cave::Map::failSingerListen(int singerIndex) {
+	using S = Cave::Entity::Singer;
+	using B = Cave::Entity::SingerBlock;
+	const int cells = width * height;
+	if (static_cast<int>(m_singerBlockSnap.size()) == cells) {
+		for (int i = 0; i < cells; ++i) {
+			const auto& snap = m_singerBlockSnap[static_cast<size_t>(i)];
+			if (!snap.valid || getEntityType(i) != Cave::Entity::Type::SingerBlock) continue;
+			B::applyVisual(caveEntities[i], snap.frame, snap.mode);
+		}
+	}
+	m_singerBlockSnap.clear();
+	m_singerListenIndex = -1;
+	if (!inBounds(singerIndex) || getEntityType(singerIndex) != Cave::Entity::Type::Singer) return;
+	auto& e = caveEntities[singerIndex];
+	S::showWrong(e);
+	e.extra = 0;
+	e.stuckTicks = 0;
+	e.targetIndex = -1;
+	setEntityMoving(singerIndex, false);
+}
+
+void Cave::Map::solveSinger(int singerIndex) {
+	using S = Cave::Entity::Singer;
+	m_singerBlockSnap.clear();
+	m_singerListenIndex = -1;
+	if (!inBounds(singerIndex) || getEntityType(singerIndex) != Cave::Entity::Type::Singer) return;
+	auto& e = caveEntities[singerIndex];
+	S::showCorrect(e);
+	e.extra = 0;
+	e.stuckTicks = 0;
+	e.targetIndex = -1;
+	setEntityMoving(singerIndex, false);
+}
+
+int Cave::Map::findSingerDoor(int from) const {
+	if (!inBounds(from)) return OUT_OF_BOUNDS_INDEX;
+	const int fx = from % width;
+	const int fy = from / width;
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0;
+	const int cells = width * height;
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) != Cave::Entity::Type::SingerDoor) continue;
+		if (Cave::Entity::singerBand(caveEntities[static_cast<size_t>(i)])
+			!= Cave::Entity::singerBand(caveEntities[static_cast<size_t>(from)]))
+			continue;
+		const int dx = (i % width) - fx;
+		const int dy = (i / width) - fy;
+		const int dist = dx * dx + dy * dy;
+		if (best == OUT_OF_BOUNDS_INDEX || dist < bestDist) {
+			best = i;
+			bestDist = dist;
+		}
+	}
+	return best;
+}
+
+bool Cave::Map::singerEnterDoor(int index, int door, const Cave::Entity::Direction& dir) {
+	using S = Cave::Entity::Singer;
+	if (!inBounds(index) || !inBounds(door) || index == door) return false;
+	if (getEntityType(index) != Cave::Entity::Type::Singer) return false;
+	if (getEntityType(door) != Cave::Entity::Type::SingerDoor) return false;
+	if (getEntityTransitioning(index) || getEntityTransitioning(door)) return false;
+	if (m_singerDoorOver.size() != caveEntities.size())
+		m_singerDoorOver.assign(caveEntities.size(), Cave::Entity::Base());
+
+	const Cave::Entity::Base savedDoor = caveEntities[static_cast<size_t>(door)];
+	Cave::Entity::Base doorEnt = savedDoor;
+	doorEnt.setAnimation(Cave::Entity::SingerDoor::openAnimation());
+	doorEnt.setAnimationFrame(0);
+	caveEntities[static_cast<size_t>(door)] = Cave::Entity::Space();
+	if (!moveEntity(index, dir)) {
+		caveEntities[static_cast<size_t>(door)] = savedDoor;
+		return false;
+	}
+	if (m_game)
+		m_game->soundManager.playEnding(Sound::Effect::QuestoComplete, 1.f);
+	m_singerDoorOver[static_cast<size_t>(door)] = std::move(doorEnt);
+	auto& singer = caveEntities[static_cast<size_t>(door)];
+	const int songHi = singer.homeIndex;
+	const int songLo = singer.dutyTicks;
+	S::showIdleCorrect(singer);
+	singer.spawnCredit = S::MODE_IN_DOOR;
+	singer.homeIndex = songHi;
+	singer.dutyTicks = songLo;
+	singer.extra = 0;
+	singer.stuckTicks = 0;
+	singer.targetIndex = -1;
+	return true;
+}
+
+void Cave::Map::singerStepClearOfBlocks(const int& index) {
+	if (!inBounds(index) || getEntityTransitioning(index)) return;
+
+	const int cells = width * height;
+	std::vector<int> blocks;
+	blocks.reserve(16);
+	for (int i = 0; i < cells; ++i) {
+		if (getEntityType(i) == Cave::Entity::Type::SingerBlock)
+			blocks.push_back(i);
+	}
+	auto inZone = [&](int cell) {
+		if (!inBounds(cell) || blocks.empty()) return false;
+		const int x = cell % width;
+		const int y = cell / width;
+		for (int block : blocks) {
+			if (std::abs((block % width) - x) <= 1 && std::abs((block / width) - y) <= 1)
+				return true;
+		}
+		return false;
+	};
+
+	auto& e = caveEntities[index];
+	if (!inZone(index)) {
+		e.targetIndex = -1;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	int goal = e.targetIndex;
+	if (!inBounds(goal) || inZone(goal) || !isMonsterWalkable(goal)) {
+		goal = OUT_OF_BOUNDS_INDEX;
+		std::vector<char> seen(static_cast<size_t>(cells), 0);
+		std::vector<int> queue;
+		queue.push_back(index);
+		seen[static_cast<size_t>(index)] = 1;
+		for (size_t head = 0; head < queue.size() && goal == OUT_OF_BOUNDS_INDEX; ++head) {
+			const int current = queue[head];
+			for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+				const int next = getIndex(current, dir);
+				if (!inBounds(next) || seen[static_cast<size_t>(next)]) continue;
+				if (!isMonsterWalkable(next)) continue;
+				seen[static_cast<size_t>(next)] = 1;
+				if (!inZone(next)) {
+					goal = next;
+					break;
+				}
+				queue.push_back(next);
+			}
+		}
+	}
+	e.targetIndex = goal;
+	if (!inBounds(goal)) {
+		setEntityMoving(index, false);
+		return;
+	}
+
+	const Cave::Entity::Direction dir = findPathThroughEmpty(index, goal, false);
+	if (dir == Cave::Entity::Direction::NO_DIRECTION || !tryMoveHiveAdultStep(index, dir))
+		setEntityMoving(index, false);
+}
+
+void Cave::Map::updateSinger(const int& index) {
+	using S = Cave::Entity::Singer;
+	if (!inBounds(index) || getEntityType(index) != Cave::Entity::Type::Singer) return;
+	if (editorIdle()) {
+		S::showIdle(caveEntities[index]);
+		return;
+	}
+
+	Cave::Entity::Base& e = caveEntities[index];
+	S::ensureSong(e);
+
+	const int sx = index % width;
+	const int sy = index / width;
+	auto close = [&](int jim) {
+		if (!inBounds(jim) || !Cave::Entity::isPlayer(getEntityType(jim))) return false;
+		const int dx = std::abs((jim % width) - sx);
+		const int dy = std::abs((jim / width) - sy);
+		return dx <= S::SING_RADIUS && dy <= S::SING_RADIUS;
+	};
+	bool near = close(m_jimIndex);
+	if (!near) {
+		for (int jim : m_playerJimIndex)
+			if (close(jim)) { near = true; break; }
+	}
+
+	const int mode = S::mode(e);
+	if (mode == S::MODE_IN_DOOR) {
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		if (index >= static_cast<int>(m_singerDoorOver.size())
+			|| m_singerDoorOver[static_cast<size_t>(index)].getType() != Cave::Entity::Type::SingerDoor) {
+			return;
+		}
+		auto& door = m_singerDoorOver[static_cast<size_t>(index)];
+		if (e.extra >= Cave::Entity::SingerDoor::FRAME_COUNT) {
+			m_singerDoorOver[static_cast<size_t>(index)] = Cave::Entity::Base();
+			setEntity(index, Cave::Entity::Space());
+			return;
+		}
+		door.setAnimationFrame(e.extra);
+		e.extra++;
+		return;
+	}
+
+	if (mode == S::MODE_CORRECT) {
+		e.setAnimationFrame(std::min(e.extra, S::CORRECT_COUNT - 1));
+		e.extra++;
+		if (e.extra >= S::CORRECT_COUNT) {
+			S::showIdleCorrect(e);
+			e.extra = 0;
+			e.targetIndex = -1;
+		}
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (mode == S::MODE_WRONG) {
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		e.extra++;
+		if (e.extra >= S::WRONG_TICKS) {
+			S::showIdle(e);
+			e.extra = 0;
+			e.stuckTicks = 0;
+			e.targetIndex = -1;
+		}
+		else {
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	if (mode == S::MODE_LISTEN || S::mode(e) == S::MODE_LISTEN) {
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		singerStepClearOfBlocks(index);
+		return;
+	}
+
+	if (mode == S::MODE_IDLE_OK || S::mode(e) == S::MODE_IDLE_OK) {
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		if (getEntityTransitioning(index)) return;
+		int door = e.targetIndex;
+		if (!inBounds(door) || getEntityType(door) != Cave::Entity::Type::SingerDoor)
+			door = findSingerDoor(index);
+		e.targetIndex = door;
+		if (!inBounds(door)) {
+			setEntityMoving(index, false);
+			return;
+		}
+		const Cave::Entity::Direction dir = findPathThroughEmpty(index, door, false);
+		if (dir == Cave::Entity::Direction::NO_DIRECTION) {
+			setEntityMoving(index, false);
+			return;
+		}
+		const int next = getIndex(index, dir);
+		if (next == door) {
+			singerEnterDoor(index, door, dir);
+			return;
+		}
+		if (!tryMoveHiveAdultStep(index, dir))
+			setEntityMoving(index, false);
+		return;
+	}
+
+	if (mode == S::MODE_REST) {
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		e.extra++;
+		if (e.extra < S::REST_TICKS) {
+			setEntityMoving(index, false);
+			return;
+		}
+		e.stuckTicks = 0;
+		e.targetIndex = -1;
+		if (!near) {
+			S::showIdle(e);
+			e.extra = 0;
+		}
+		else {
+			S::showSing(e);
+			e.extra = 0;
+		}
+	}
+
+	if (near && S::mode(e) != S::MODE_REST) {
+		if (S::mode(e) != S::MODE_SING) {
+			S::showSing(e);
+			e.extra = 0;
+			e.stuckTicks = 0;
+			e.targetIndex = -1;
+		}
+		if (e.extra == 0) {
+			const int note = S::noteAt(e, e.stuckTicks);
+			playSingerNote(note);
+			pulseSingerBlocks(note, Cave::Entity::singerBand(e));
+		}
+		e.extra++;
+		if (e.extra >= S::NOTE_TICKS) {
+			e.extra = 0;
+			e.stuckTicks++;
+			if (e.stuckTicks >= S::songLength(e)) {
+				S::markHeard(e);
+				S::showIdle(e);
+				e.spawnCredit = S::MODE_REST;
+				e.extra = 0;
+				e.stuckTicks = 0;
+				e.targetIndex = -1;
+				setEntityMoving(index, false);
+				return;
+			}
+		}
+		if (!getEntityTransitioning(index))
+			updateEntityAnimation(index);
+		singerStepClearOfBlocks(index);
+		return;
+	}
+
+	if (S::mode(e) == S::MODE_SING) {
+		S::showIdle(e);
+		e.extra = 0;
+		e.stuckTicks = 0;
+		e.targetIndex = -1;
+	}
+	if (getEntityTransitioning(index)) return;
+	updateEntityAnimation(index);
+	wanderTowardRandomEmpty(index, S::HOLD_TICKS);
+}
+
+int Cave::Map::pickRandomEmptyNear(const int& self, const int& center, int chebRadius) const {
+	if (!inBounds(self) || !inBounds(center) || chebRadius < 0 || width <= 0)
+		return OUT_OF_BOUNDS_INDEX;
+	const int cx = center % width;
+	const int cy = center / width;
+	m_emptyPathHits.clear();
+	for (int dy = -chebRadius; dy <= chebRadius; ++dy) {
+		for (int dx = -chebRadius; dx <= chebRadius; ++dx) {
+			const int nx = cx + dx;
+			const int ny = cy + dy;
+			if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+			const int cell = ny * width + nx;
+			if (cell == self) continue;
+			if (!isMonsterWalkable(cell)) continue;
+			m_emptyPathHits.push_back(cell);
+		}
+	}
+	if (m_emptyPathHits.empty()) return OUT_OF_BOUNDS_INDEX;
+	return m_emptyPathHits[static_cast<size_t>(
+		Utils::randomInteger(0, static_cast<int>(m_emptyPathHits.size()) - 1))];
+}
+
+static int petCheb(int a, int b, int mapW) {
+	if (mapW <= 0) return 0x7fffffff;
+	const int ax = a % mapW;
+	const int ay = a / mapW;
+	const int bx = b % mapW;
+	const int by = b / mapW;
+	const int dx = ax > bx ? ax - bx : bx - ax;
+	const int dy = ay > by ? ay - by : by - ay;
+	return dx > dy ? dx : dy;
+}
+
+static bool petIsBlockingBoulder(Cave::Entity::Type type) {
+	return Cave::Entity::isBoulder(type)
+		|| Cave::Entity::isHotBoulder(type)
+		|| type == Cave::Entity::Type::MagicBoulder;
+}
+
+bool Cave::Map::petCellWalkable(const int& cell) const {
+	if (!inBounds(cell) || getEntityTransitioning(cell)) return false;
+	return isMonsterWalkable(cell);
+}
+
+bool Cave::Map::tryMovePet(const int& index, Cave::Entity::Direction direction) {
+	if (editorIdle()) return false;
+	setEntityDirection(index, direction);
+	const int destination = getIndex(index, direction);
+	if (destination == OUT_OF_BOUNDS_INDEX || !inBounds(destination)) return false;
+	if (getEntityTransitioning(destination)) return false;
+	const Cave::Entity::Type destType = getEntityType(destination);
+	if (Cave::Entity::isPlayer(destType) || Cave::Entity::isJimlin(destType))
+		return false;
+	if (Cave::Entity::isMonster(destType) || destType == Cave::Entity::Type::Pet)
+		return false;
+	if (!isMonsterWalkable(destination)) return false;
+	if (!moveEntity(index, direction)) return false;
+	setEntityMoving(destination, true);
+	return true;
+}
+
+Cave::Entity::Direction Cave::Map::findPathForPet(const int& index, const int& goal) {
+	const int cellCount = static_cast<int>(caveEntities.size());
+	if (index < 0 || index >= cellCount || goal < 0 || goal >= cellCount)
+		return Cave::Entity::Direction::NO_DIRECTION;
+	if (index == goal)
+		return Cave::Entity::Direction::NO_DIRECTION;
+
+	auto canPlanThrough = [this, goal](int cell) {
+		if (cell == goal) return true;
+		return petCellWalkable(cell);
+	};
+
+	auto acceptFirst = [this, index, goal](Cave::Entity::Direction first) {
+		const int stepCell = getIndex(index, first);
+		if (!inBounds(stepCell)) return Cave::Entity::Direction::NO_DIRECTION;
+		// Never step onto the goal if it's Jim / occupied — caller treats that as arrived.
+		if (stepCell == goal && !petCellWalkable(goal))
+			return Cave::Entity::Direction::NO_DIRECTION;
+		if (!petCellWalkable(stepCell) && stepCell != goal)
+			return Cave::Entity::Direction::NO_DIRECTION;
+		return first;
+	};
+
+	if (canPlanThrough(goal)) {
+		for (Cave::Entity::Direction step : Cave::Entity::ALL_DIRECTIONS) {
+			if (getIndex(index, step) != goal) continue;
+			return acceptFirst(step);
+		}
+	}
+
+	ensureEmptyPathScratch(cellCount);
+	beginEmptyPathGen();
+	const int gen = m_emptyPathGen;
+	m_emptyPathVisit[static_cast<size_t>(index)] = gen;
+	m_emptyPathQueue.push_back(index);
+
+	while (m_emptyPathQueueHead < m_emptyPathQueue.size()) {
+		const int current = m_emptyPathQueue[m_emptyPathQueueHead++];
+		for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, dir);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (m_emptyPathVisit[static_cast<size_t>(next)] == gen) continue;
+			if (!canPlanThrough(next)) continue;
+
+			m_emptyPathVisit[static_cast<size_t>(next)] = gen;
+			const Cave::Entity::Direction first = (current == index)
+				? dir
+				: m_emptyPathFirst[static_cast<size_t>(current)];
+			m_emptyPathFirst[static_cast<size_t>(next)] = first;
+			if (next == goal)
+				return acceptFirst(first);
+			m_emptyPathQueue.push_back(next);
+		}
+	}
+	return Cave::Entity::Direction::NO_DIRECTION;
+}
+
+bool Cave::Map::petTryStepToward(const int& index, const int& goal) {
+	if (!inBounds(index) || !inBounds(goal) || index == goal) return false;
+
+	Cave::Entity::Direction step = findPathThroughEmpty(index, goal, false);
+	if (step != Cave::Entity::Direction::NO_DIRECTION
+		&& tryMoveEnemy(index, Cave::Entity::Trait::Empty, step))
+		return true;
+
+	step = findPathForPet(index, goal);
+	if (step != Cave::Entity::Direction::NO_DIRECTION && tryMovePet(index, step))
+		return true;
+	return false;
+}
+
+bool Cave::Map::petJimIsStuck(const int& jim) const {
+	if (!inBounds(jim)) return false;
+	if (getEntityTransitioning(jim)) return false;
+
+	bool blockedByBoulder = false;
+	for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+		const int dest = getIndex(jim, dir);
+		if (dest == OUT_OF_BOUNDS_INDEX) continue;
+		if (getEntityTransitioning(dest)) continue;
+
+		const Cave::Entity::Type destType = getEntityType(dest);
+		if (isMonsterWalkable(dest) || Cave::Entity::isDirtLike(destType))
+			return false;
+
+		if (petIsBlockingBoulder(destType)
+			|| hasTrait(Cave::Entity::Trait::Pushable, dest)) {
+			if (petIsBlockingBoulder(destType))
+				blockedByBoulder = true;
+			// Push escape: empty cell behind the pushable.
+			const int behind = getIndex(dest, dir);
+			if (behind != OUT_OF_BOUNDS_INDEX
+				&& !getEntityTransitioning(behind)
+				&& isMonsterWalkable(behind))
+				return false;
+		}
+	}
+	return blockedByBoulder;
+}
+
+bool Cave::Map::petBlastSafeForJim(const int& origin, const int& jim) const {
+	if (!inBounds(origin) || !inBounds(jim)) return false;
+	return petCheb(origin, jim, width) > 1;
+}
+
+int Cave::Map::findPetRescueSeat(const int& pet, const int& jim) const {
+	if (!inBounds(pet) || !inBounds(jim) || width <= 0)
+		return OUT_OF_BOUNDS_INDEX;
+
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0x7fffffff;
+
+	for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+		const int boulder = getIndex(jim, dir);
+		if (boulder == OUT_OF_BOUNDS_INDEX) continue;
+		if (!petIsBlockingBoulder(getEntityType(boulder))) continue;
+
+		const int bx = boulder % width;
+		const int by = boulder / width;
+		for (int dy = -1; dy <= 1; ++dy) {
+			for (int dx = -1; dx <= 1; ++dx) {
+				const int nx = bx + dx;
+				const int ny = by + dy;
+				if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+				const int seat = ny * width + nx;
+				if (seat == jim || seat == boulder) continue;
+				if (!petBlastSafeForJim(seat, jim)) continue;
+				if (seat != pet && !petCellWalkable(seat)) continue;
+
+				const int dist = petCheb(pet, seat, width);
+				if (dist < bestDist) {
+					bestDist = dist;
+					best = seat;
+				}
+			}
+		}
+	}
+	return best;
+}
+
+int Cave::Map::findPetThreatNearJim(const int& jim) const {
+	if (!inBounds(jim) || width <= 0) return OUT_OF_BOUNDS_INDEX;
+	const int cellCount = width * height;
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0x7fffffff;
+	using P = Cave::Entity::Pet;
+	for (int i = 0; i < cellCount; ++i) {
+		const Cave::Entity::Type t = getEntityType(i);
+		if (!Cave::Entity::isMonster(t)) continue;
+		if (t == Cave::Entity::Type::Pet) continue;
+		const int d = petCheb(i, jim, width);
+		if (d > P::THREAT_RADIUS) continue;
+		if (d < bestDist) {
+			bestDist = d;
+			best = i;
+		}
+	}
+	return best;
+}
+
+int Cave::Map::findPetBodyguardCell(const int& jim, const int& threat) const {
+	if (!inBounds(jim) || !inBounds(threat) || width <= 0)
+		return OUT_OF_BOUNDS_INDEX;
+
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestScore = 0x7fffffff;
+	const int threatToJim = petCheb(threat, jim, width);
+
+	auto consider = [&](int cell) {
+		if (!inBounds(cell) || cell == jim || cell == threat) return;
+		if (!petCellWalkable(cell) && getEntityType(cell) != Cave::Entity::Type::Pet) return;
+		const int toThreat = petCheb(cell, threat, width);
+		const int toJim = petCheb(cell, jim, width);
+		int score = toThreat * 4 + toJim;
+		// Prefer sitting on the line between threat and Jim.
+		if (threatToJim == toThreat + toJim)
+			score -= 100;
+		// Prefer ortho-adjacent to Jim (block the last step).
+		if (toJim == 1)
+			score -= 40;
+		if (score < bestScore) {
+			bestScore = score;
+			best = cell;
+		}
+	};
+
+	for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+		consider(getIndex(jim, dir));
+		consider(getIndex(threat, dir));
+	}
+	// Midpoint-ish neighbors around Jim's 3x3 toward the threat.
+	const int jx = jim % width;
+	const int jy = jim / width;
+	for (int dy = -1; dy <= 1; ++dy) {
+		for (int dx = -1; dx <= 1; ++dx) {
+			if (dx == 0 && dy == 0) continue;
+			const int nx = jx + dx;
+			const int ny = jy + dy;
+			if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+			consider(ny * width + nx);
+		}
+	}
+	return best;
+}
+
+void Cave::Map::createPetRescueExplosion(const int& origin, const int& jim) {
+	if (!inBounds(origin)) return;
+	std::vector<int> cells;
+	cells.reserve(m_explosionOffsets.size());
+	for (int offset : m_explosionOffsets) {
+		const int cell = origin + offset;
+		if (!inBounds(cell)) continue;
+		if (cell == jim) continue;
+		if (Cave::Entity::isPlayer(getEntityType(cell))) continue;
+		cells.push_back(cell);
+	}
+	if (cells.empty())
+		cells.push_back(origin);
+	detonateCells(origin, cells, false);
+}
+
+int Cave::Map::pickPetBreathableGoal(const int& index) const {
+	if (!inBounds(index) || width <= 0) return OUT_OF_BOUNDS_INDEX;
+	if (isJimBreathable(index) && petCellWalkable(index)) return index;
+	// Already standing on breathable ground (e.g. surface water underfoot).
+	if (isJimBreathable(index)) return index;
+
+	const int cellCount = width * height;
+	std::vector<char> visited(static_cast<size_t>(cellCount), 0);
+	std::queue<int> frontier;
+	visited[static_cast<size_t>(index)] = 1;
+	frontier.push(index);
+
+	while (!frontier.empty()) {
+		const int current = frontier.front();
+		frontier.pop();
+		for (Cave::Entity::Direction dir : Cave::Entity::ALL_DIRECTIONS) {
+			const int next = getIndex(current, dir);
+			if (next == OUT_OF_BOUNDS_INDEX) continue;
+			if (visited[static_cast<size_t>(next)]) continue;
+			// Only standable cells (Empty / dirt / surface) — dry walls are
+			// "breathable" for Jimlin air rules but Pet cannot enter them.
+			if (!petCellWalkable(next)) continue;
+			visited[static_cast<size_t>(next)] = 1;
+			if (isJimBreathable(next)) return next;
+			frontier.push(next);
+		}
+	}
+	return OUT_OF_BOUNDS_INDEX;
+}
+
+void Cave::Map::updatePet(const int& index) {
+	using P = Cave::Entity::Pet;
+	if (getEntityType(index) != Cave::Entity::Type::Pet) return;
+	if (handleEnemyBasicUpdate(index)) return;
+
+	const int jim = nearestPlayerIndex(index);
+
+	// 1) Stuck-boulder rescue beats breath flee — free Jim even if Pet is gasping.
+	if (inBounds(jim) && petJimIsStuck(jim)) {
+		const int seat = findPetRescueSeat(index, jim);
+		if (inBounds(seat)) {
+			caveEntities[index].targetIndex = seat;
+			caveEntities[index].extra = 0;
+			if (index == seat) {
+				createPetRescueExplosion(index, jim);
+				return;
+			}
+			if (petTryStepToward(index, seat))
+				return;
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	// 2) Low breath: path to the nearest standable breathable tile.
+	if (jimlinBreathCritical(index)) {
+		caveEntities[index].extra = 0;
+		if (isJimBreathable(index)) {
+			setEntityMoving(index, false);
+			return;
+		}
+		int goal = caveEntities[index].targetIndex;
+		if (!inBounds(goal) || goal == index
+			|| !isJimBreathable(goal) || !petCellWalkable(goal))
+			goal = pickPetBreathableGoal(index);
+		caveEntities[index].targetIndex = goal;
+		if (!inBounds(goal) || goal == index) {
+			setEntityMoving(index, false);
+			return;
+		}
+		if (petTryStepToward(index, goal))
+			return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (!inBounds(jim)) {
+		wanderTowardRandomEmpty(index, P::HOLD_TICKS);
+		return;
+	}
+
+	const int px = index % width;
+	const int py = index / width;
+	const int jx = jim % width;
+	const int jy = jim / width;
+	const int adx = px > jx ? px - jx : jx - px;
+	const int ady = py > jy ? py - jy : jy - py;
+	const bool inZone = adx <= P::STAY_RADIUS && ady <= P::STAY_RADIUS;
+
+	// 2) Bodyguard: intercept between Jim and the nearest nearby hunter.
+	const int threat = findPetThreatNearJim(jim);
+	if (inBounds(threat)) {
+		const int guard = findPetBodyguardCell(jim, threat);
+		if (inBounds(guard)) {
+			caveEntities[index].targetIndex = guard;
+			caveEntities[index].extra = 0;
+			if (index == guard) {
+				setEntityMoving(index, false);
+				return;
+			}
+			if (petTryStepToward(index, guard))
+				return;
+		}
+	}
+
+	if (!inZone) {
+		// Leave the stay zone: dig through dirt if no open path back to Jim.
+		caveEntities[index].targetIndex = OUT_OF_BOUNDS_INDEX;
+		caveEntities[index].extra = 0;
+		if (petTryStepToward(index, jim))
+			return;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	// Inside the 9x9: jelly-style wander, but only to empties still in the zone.
+	int& goal = caveEntities[index].targetIndex;
+	int& hold = caveEntities[index].extra;
+
+	if (hold > 0) {
+		hold--;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (index == goal) {
+		hold = P::HOLD_TICKS;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	if (inBounds(goal) && !isMonsterWalkable(goal)) {
+		hold = P::HOLD_TICKS;
+		goal = OUT_OF_BOUNDS_INDEX;
+		setEntityMoving(index, false);
+		return;
+	}
+
+	// Goal drifted outside the stay box (Jim moved): pick a new in-zone cell.
+	if (inBounds(goal)) {
+		const int gx = goal % width;
+		const int gy = goal / width;
+		const int gdx = gx > jx ? gx - jx : jx - gx;
+		const int gdy = gy > jy ? gy - jy : jy - gy;
+		if (gdx > P::STAY_RADIUS || gdy > P::STAY_RADIUS)
+			goal = OUT_OF_BOUNDS_INDEX;
+	}
+
+	if (!inBounds(goal)) {
+		goal = pickRandomEmptyNear(index, jim, P::STAY_RADIUS);
+		if (!inBounds(goal)) {
+			setEntityMoving(index, false);
+			return;
+		}
+	}
+
+	const Cave::Entity::Direction dir = findPathThroughEmpty(index, goal, false);
+	if (dir == Cave::Entity::Direction::NO_DIRECTION) {
+		setEntityMoving(index, false);
+		return;
+	}
+	if (tryMoveEnemy(index, Cave::Entity::Trait::Empty, dir))
+		return;
+	setEntityMoving(index, false);
 }
 
 void Cave::Map::updateMolder(const int& index) {
@@ -10011,7 +11002,8 @@ bool Cave::Map::isHiveBuilderSiteBlocked(const int& cell) const {
 	if (!inBounds(cell)) return true;
 	const Cave::Entity::Type t = getEntityType(cell);
 	// Brick walls / cracked brick / metal.
-	if (t == Cave::Entity::Type::Wall || Cave::Entity::isObsidianWall(t)) return true;
+	if (t == Cave::Entity::Type::Wall || t == Cave::Entity::Type::Stone
+		|| Cave::Entity::isObsidianWall(t)) return true;
 	if (t == Cave::Entity::Type::SolidWall) return true;
 	// Existing foreign hive buildings block picking a fresh site (in-progress walls use ruined check).
 	if (Cave::Entity::isHiveBuilding(t)) return true;
@@ -10078,7 +11070,8 @@ bool Cave::Map::isHiveBuildSiteValid(const int& origin, int buildMode) const {
 			}
 
 			// Brick / metal / doors — monsters do NOT block picking (diggers / time clear them).
-			if (t == Cave::Entity::Type::Wall || Cave::Entity::isObsidianWall(t)) return false;
+			if (t == Cave::Entity::Type::Wall || t == Cave::Entity::Type::Stone
+				|| Cave::Entity::isObsidianWall(t)) return false;
 			if (t == Cave::Entity::Type::SolidWall) return false;
 			if (t == Cave::Entity::Type::HorizontalWall
 				|| t == Cave::Entity::Type::VerticalWall
@@ -10537,7 +11530,8 @@ int Cave::Map::pickHiveBuildSite(const int& from, int buildMode) const {
 				else if (Cave::Entity::isHiveBuilding(t)) {
 					return false;
 				}
-				if (t == Cave::Entity::Type::Wall || Cave::Entity::isObsidianWall(t)) return false;
+				if (t == Cave::Entity::Type::Wall || t == Cave::Entity::Type::Stone
+				|| Cave::Entity::isObsidianWall(t)) return false;
 				if (t == Cave::Entity::Type::SolidWall) return false;
 				if (t == Cave::Entity::Type::HorizontalWall
 					|| t == Cave::Entity::Type::VerticalWall
@@ -10681,7 +11675,8 @@ bool Cave::Map::isHiveBuildSiteRuined(const int& origin) const {
 		for (int dx = 0; dx < B::ROOM_SIZE; ++dx) {
 			const int cell = (oy + dy) * width + (ox + dx);
 			const Cave::Entity::Type t = getEntityType(cell);
-			if (t == Cave::Entity::Type::Wall || Cave::Entity::isObsidianWall(t)) return true;
+			if (t == Cave::Entity::Type::Wall || t == Cave::Entity::Type::Stone
+				|| Cave::Entity::isObsidianWall(t)) return true;
 			if (t == Cave::Entity::Type::SolidWall) return true;
 			if (Cave::Entity::isPlayer(t) || Cave::Entity::isJimlin(t)) return true;
 			// Hive diggers/builders (and other hive crew) must work inside the footprint —
@@ -13679,11 +14674,14 @@ bool Cave::Map::tryMovePredator(const int& index, const Cave::Entity::Direction&
 		else if (destType == Cave::Entity::Type::Fish
 			&& Cave::Entity::Fish::hasLook(caveEntities[dest]))
 			preyLook = caveEntities[dest].spawnCredit;
+		else if (destType == Cave::Entity::Type::Pet
+			&& Cave::Entity::Pet::hasLook(caveEntities[dest]))
+			preyLook = caveEntities[dest].spawnCredit;
 	}
 	if (!moveEntity(index, direction)) return false;
 
 	setEntityMoving(dest, true);
-	// Keep layered Genom/Fish look so tinted prey draws during the into-slide.
+	// Keep layered Genom/Fish/Pet look so tinted prey draws during the into-slide.
 	caveEntities[dest].homeIndex = preyLook != 0 ? preyLook : -1;
 	if (prey) {
 		m_game->soundManager.play(Sound::Effect::Drop);
@@ -15120,6 +16118,8 @@ Cave::Entity::Base Cave::Map::monsterFromType(Cave::Entity::Type type) const {
 	case Cave::Entity::Type::Molder: return Cave::Entity::Molder();
 	case Cave::Entity::Type::Radiozo: return Cave::Entity::Radiozo();
 	case Cave::Entity::Type::HeavenGull: return Cave::Entity::HeavenGull();
+	case Cave::Entity::Type::Hydran: return Cave::Entity::Hydran();
+	case Cave::Entity::Type::Buoya: return Cave::Entity::Buoya();
 	case Cave::Entity::Type::SoulBullet: return Cave::Entity::SoulBullet();
 	case Cave::Entity::Type::Soul: return Cave::Entity::Soul();
 	case Cave::Entity::Type::Funnel: return Cave::Entity::Funnel();
@@ -17214,6 +18214,8 @@ static bool isWanderMonster(Cave::Entity::Type type) {
 	case Cave::Entity::Type::Molder:
 	case Cave::Entity::Type::Radiozo:
 	case Cave::Entity::Type::HeavenGull:
+	case Cave::Entity::Type::Hydran:
+	case Cave::Entity::Type::Buoya:
 	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:
@@ -17802,6 +18804,8 @@ bool Cave::Map::isPathfindMonster(const int& index) const {
 	case Cave::Entity::Type::Molder:
 	case Cave::Entity::Type::Radiozo:
 	case Cave::Entity::Type::HeavenGull:
+	case Cave::Entity::Type::Hydran:
+	case Cave::Entity::Type::Buoya:
 	case Cave::Entity::Type::SoulBullet:
 	case Cave::Entity::Type::Soul:
 	case Cave::Entity::Type::Funnel:
@@ -17944,6 +18948,12 @@ bool Cave::Map::isFallableEntity(const int& index) const {
 		// Only fallable when dry. In water, update with other monsters so traps
 		// can catch a settled fish before it starts the next swim slide.
 		return !isWaterCell(index);
+	case Cave::Entity::Type::Hydran:
+		if (isHiveBubbled(index)) return true;
+		return !isWaterCell(index);
+	case Cave::Entity::Type::Buoya:
+		if (isHiveBubbled(index)) return true;
+		return !isWaterCell(index);
 	case Cave::Entity::Type::Squipus:
 		if (isHiveBubbled(index)) return true;
 		return !isWaterCell(index);
@@ -18015,15 +19025,60 @@ bool Cave::Map::isAdjacentToJimlin(const int& index) const {
 	return false;
 }
 
-bool Cave::Map::handleEnemyDeath(const int& index) {
-	if (Cave::Entity::isCosmic(getEntityType(index)))
+bool Cave::Map::handleMonsterWaterDrown(const int& index) {
+	if (!inBounds(index)) return false;
+	const Cave::Entity::Type type = getEntityType(index);
+	if (!Cave::Entity::isMonster(type) || Cave::Entity::isWaterDrownImmune(type)) {
+		if (inBounds(index))
+			caveEntities[index].waterTicks = 0;
 		return false;
-	// Bubbled prey are sealed packages — ignore lava / amoeba / Jimlin / ruby eat.
+	}
+	if (isHiveBubbled(index) || !isWaterCell(index)) {
+		caveEntities[index].waterTicks = 0;
+		return false;
+	}
+	// 5 seconds at 8 game ticks/sec.
+	constexpr int DROWN_TICKS = 5 * 8;
+	++caveEntities[index].waterTicks;
+	if (caveEntities[index].waterTicks >= DROWN_TICKS) {
+		// Strip Shelled / Fusion3 armor first so one blast kills (no crack-then-boom).
+		if (type == Cave::Entity::Type::Shelled)
+			shelledBecomeBare(index);
+		else if (type == Cave::Entity::Type::Fusion3 && isFusion3Armored(index))
+			damageFusion3(index);
+		createExplosion(index);
+		return true;
+	}
+	return false;
+}
+
+bool Cave::Map::handleEnemyDeath(const int& index) {
+	// Bubbled prey are sealed packages — ignore drown / lava / amoeba / Jimlin / ruby eat.
 	if (isHiveBubbled(index))
+		return false;
+
+	if (handleMonsterWaterDrown(index))
+		return true;
+
+	if (Cave::Entity::isCosmic(getEntityType(index)))
 		return false;
 	const Cave::Entity::Type type = getEntityType(index);
 	if (type == Cave::Entity::Type::Singularity)
 		return false;
+
+	// Pet is friendly: ignore landmines, amoeba, Jim/Jimlin/Reactive contact.
+	// Monsters still explode via Pet's Reactive trait; the blast clears the Pet.
+	if (type == Cave::Entity::Type::Singer)
+		return false;
+
+	if (type == Cave::Entity::Type::Pet) {
+		if (!Cave::Entity::isLavaImmune(type)
+			&& isAdjacentTo(index, Cave::Entity::Type::Lava)) {
+			createExplosion(index);
+			return true;
+		}
+		return false;
+	}
 
 	// Same moment as amoeba contact: checked on the monster before it steps,
 	// so a mover leaving the side of a mine (e.g. up from the left) still dies.
@@ -18042,6 +19097,7 @@ bool Cave::Map::handleEnemyDeath(const int& index) {
 		m_game->soundManager.play(Sound::Effect::Bubbles);
 		return true;
 	}
+
 	int pufferCenter = OUT_OF_BOUNDS_INDEX;
 	if (type == Cave::Entity::Type::Puffer) {
 		pufferCenter = index;
@@ -18226,6 +19282,7 @@ bool Cave::Map::tryMoveEnemy(const int& index, const Cave::Entity::Trait& trait,
 	if (destination == OUT_OF_BOUNDS_INDEX) return false;
 	if (trait == Cave::Entity::Trait::Empty && isMimicTurnOccupied(destination))
 		return false;
+	const Cave::Entity::Type moverType = getEntityType(index);
 	const Cave::Entity::Type destType = getEntityType(destination);
 	const bool match = hasTrait(trait, destination)
 		|| (trait == Cave::Entity::Trait::Empty && (isPassableGate(destination)
@@ -18233,7 +19290,9 @@ bool Cave::Map::tryMoveEnemy(const int& index, const Cave::Entity::Trait& trait,
 			|| destType == Cave::Entity::Type::Landmine));
 	if (match && moveEntity(index, direction, slideInc)) {
 		setEntityMoving(destination, true);
-		if (destType == Cave::Entity::Type::Landmine)
+		// Pet disarms landmines by walking over them (no blast).
+		if (destType == Cave::Entity::Type::Landmine
+			&& moverType != Cave::Entity::Type::Pet)
 			createExplosion(destination);
 		else if (destType == Cave::Entity::Type::Fire
 			&& !Cave::Entity::isFireImmune(getEntityType(destination)))
@@ -18489,6 +19548,7 @@ bool Cave::Map::isChargerBrick(const int& index) const {
 	if (!inBounds(index)) return false;
 	switch (getEntityType(index)) {
 	case Cave::Entity::Type::Wall:
+	case Cave::Entity::Type::Stone:
 	case Cave::Entity::Type::ObsidianWall:
 	case Cave::Entity::Type::ObsidianWallCracked:
 	case Cave::Entity::Type::HorizontalWall:

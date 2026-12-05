@@ -2,7 +2,10 @@
 
 Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 	// tileData is vector<char>; IDs >= 128 are negative as signed char — decode as unsigned.
-	switch (static_cast<unsigned char>(tile)) {
+	const unsigned char id = static_cast<unsigned char>(tile);
+	if (id >= 196 && id <= 207)
+		return Cave::Entity::SingerBlock(static_cast<int>(id) - 196);
+	switch (id) {
 	case 0:  return Cave::Entity::Space();
 	case 1:  return Cave::Entity::Dirt();
 	case 2:  return Cave::Entity::Boulder();
@@ -183,6 +186,19 @@ Cave::Entity::Base Cave::Data::getTileEntity(const char& tile) {
 	case 181: return Cave::Entity::SoulBullet();
 	case 182: return Cave::Entity::Radiozo();
 	case 183: return Cave::Entity::HeavenGull();
+	case 184: return Cave::Entity::Hydran();
+	case 185: return Cave::Entity::Shale(0);
+	case 186: return Cave::Entity::Buoya();
+	case 187: return Cave::Entity::Pet();
+	case 188: return Cave::Entity::Stone();
+	case 192: return Cave::Entity::Flipflop();
+	case 193: return Cave::Entity::Questo();
+	case 194: return Cave::Entity::SingerDoor();
+	case 195: return Cave::Entity::Singer();
+	// Shale rotation variants (same type; facing baked into tile id like Rose).
+	case 189: return Cave::Entity::Shale(90);
+	case 190: return Cave::Entity::Shale(180);
+	case 191: return Cave::Entity::Shale(270);
 	default:
 		return Cave::Entity::Space();
 	}
@@ -402,6 +418,16 @@ unsigned char Cave::Data::getTileId(Cave::Entity::Type type) {
 	case T::SoulBullet: return 181;
 	case T::Radiozo: return 182;
 	case T::HeavenGull: return 183;
+	case T::Hydran: return 184;
+	case T::Shale: return 185;
+	case T::Buoya: return 186;
+	case T::Pet: return 187;
+	case T::Stone: return 188;
+	case T::Flipflop: return 192;
+	case T::Questo: return 193;
+	case T::SingerDoor: return 194;
+	case T::Singer: return 195;
+	case T::SingerBlock: return 196;
 	default:
 		return 0; // Jim, explosions, fire, etc.
 	}

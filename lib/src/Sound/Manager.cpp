@@ -44,6 +44,10 @@ void Sound::Manager::loadAllSounds(bool includeMusic) {
     loadSound(Sound::Effect::Bubbles, "./assets/sounds/Effect/bubbles.wav");
     loadSound(Sound::Effect::Soul, "./assets/sounds/Effect/soul.wav");
     loadSound(Sound::Effect::SoulDeform, "./assets/sounds/Effect/soul_deform.wav");
+    loadSound(Sound::Effect::Beat, "./assets/sounds/Effect/beat.wav");
+    loadSound(Sound::Effect::QuestoSpeech, "./assets/sounds/Effect/questo_speach.wav");
+    loadSound(Sound::Effect::QuestoComplete, "./assets/sounds/Effect/questo_complete.wav");
+    loadSound(Sound::Effect::SingingNotes, "./assets/sounds/Effect/singing_notes.wav");
 
     if (includeMusic)
         loadMusic(Sound::Music::MainMenu, "./assets/sounds/Music/main_menu.wav");
@@ -86,11 +90,51 @@ void Sound::Manager::play(const Sound::Effect& effect, float pitch) {
     // Bubbles sample peaks hot next to other FX.
     if (effect == Sound::Effect::Bubbles)
         vol *= 0.35f;
+    else if (effect == Sound::Effect::Beat)
+        vol *= 1.75f;
     sound->setVolume(vol);
     sound->setPitch(pitch);
     sound->play();
 
-    m_activeSounds.push_back(std::move(sound));
+    ActiveSound active;
+    active.sound = std::move(sound);
+    m_activeSounds.push_back(std::move(active));
+}
+
+void Sound::Manager::playSlice(const Sound::Effect& effect, float offsetSeconds, float durationSeconds) {
+    if (durationSeconds <= 0.f) return;
+    int note = -1;
+    if (effect == Sound::Effect::SingingNotes && offsetSeconds >= 0.f) {
+        note = static_cast<int>(offsetSeconds / 0.5f + 0.001f);
+        if (note >= 0 && note < 12) {
+            if (m_sungNote[note]) return;
+            m_sungNote[note] = true;
+        }
+    }
+
+    auto bufIt = m_buffers.find(effect);
+    if (bufIt == m_buffers.end()) return;
+
+    auto sound = std::make_unique<sf::Sound>(bufIt->second);
+    sound->setLooping(false);
+    sound->setVolume(m_volume / 2.f);
+    sound->setPlayingOffset(sf::seconds(offsetSeconds));
+    sound->play();
+
+    ActiveSound active;
+    active.sound = std::move(sound);
+    active.stopAt = sf::seconds(offsetSeconds + durationSeconds);
+    m_activeSounds.push_back(std::move(active));
+}
+
+void Sound::Manager::playEnding(const Sound::Effect& effect, float seconds) {
+    if (seconds <= 0.f) return;
+    auto bufIt = m_buffers.find(effect);
+    if (bufIt == m_buffers.end()) return;
+    const float total = bufIt->second.getDuration().asSeconds();
+    if (total <= 0.f) return;
+    const float duration = std::min(seconds, total);
+    playSlice(effect, total - duration, duration);
 }
 
 void Sound::Manager::loop(const Sound::Effect& effect) {
@@ -110,8 +154,8 @@ void Sound::Manager::applyVolumeToEffect(const Sound::Effect& effect, float volu
     if (bufIt == m_buffers.end()) return;
     const sf::SoundBuffer* buf = &bufIt->second;
     for (auto& s : m_activeSounds) {
-        if (s && &s->getBuffer() == buf)
-            s->setVolume(volume);
+        if (s.sound && &s.sound->getBuffer() == buf)
+            s.sound->setVolume(volume);
     }
 }
 
@@ -126,8 +170,8 @@ void Sound::Manager::stop(const Sound::Effect& effect) {
     if (bufIt == m_buffers.end()) return;
     const sf::SoundBuffer* buf = &bufIt->second;
     for (auto& s : m_activeSounds) {
-        if (s && &s->getBuffer() == buf)
-            s->stop();
+        if (s.sound && &s.sound->getBuffer() == buf)
+            s.sound->stop();
     }
 }
 
@@ -149,9 +193,9 @@ void Sound::Manager::fadeOut(const Sound::Effect& effect, float durationSeconds)
         if (bufIt != m_buffers.end()) {
             const sf::SoundBuffer* buf = &bufIt->second;
             for (const auto& s : m_activeSounds) {
-                if (s && &s->getBuffer() == buf
-                    && s->getStatus() == sf::Sound::Status::Playing) {
-                    startVol = s->getVolume();
+                if (s.sound && &s.sound->getBuffer() == buf
+                    && s.sound->getStatus() == sf::Sound::Status::Playing) {
+                    startVol = s.sound->getVolume();
                     break;
                 }
             }
@@ -175,8 +219,8 @@ bool Sound::Manager::isPlaying(const Sound::Effect& effect) const {
     if (bufIt != m_buffers.end()) {
         const sf::SoundBuffer* buf = &bufIt->second;
         for (const auto& s : m_activeSounds) {
-            if (s && &s->getBuffer() == buf
-                && s->getStatus() == sf::Sound::Status::Playing)
+            if (s.sound && &s.sound->getBuffer() == buf
+                && s.sound->getStatus() == sf::Sound::Status::Playing)
                 return true;
         }
     }
@@ -211,6 +255,8 @@ void Sound::Manager::setVolume(const float& volume) {
 
 void Sound::Manager::update() {
     m_playedThisFrame.clear();
+    for (int i = 0; i < 12; ++i)
+        m_sungNote[i] = false;
 
     if (!m_fadeClockStarted) {
         m_fadeClock.restart();
@@ -234,8 +280,11 @@ void Sound::Manager::update() {
         std::remove_if(
             m_activeSounds.begin(),
             m_activeSounds.end(),
-            [](const std::unique_ptr<sf::Sound>& s) {
-        return s->getStatus() == sf::Sound::Status::Stopped;
+            [](ActiveSound& s) {
+        if (!s.sound) return true;
+        if (s.stopAt > sf::Time::Zero && s.sound->getPlayingOffset() >= s.stopAt)
+            s.sound->stop();
+        return s.sound->getStatus() == sf::Sound::Status::Stopped;
     }),
         m_activeSounds.end()
     );

@@ -3,6 +3,7 @@
 #include <wx/spinctrl.h>
 #include <wx/slider.h>
 #include <wx/checkbox.h>
+#include <wx/radiobox.h>
 #include <wx/combo.h>
 #include <wx/checklst.h>
 #include <algorithm>
@@ -173,7 +174,7 @@ public:
                                MOSS_GROWTH_SPEED_MIN, MOSS_GROWTH_SPEED_MAX, 6),
                    0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
 
-        // ── Colors ────────────────────────────────────────────────────────────
+        // ── Colors (+ filter effects in the open right side) ─────────────────
         {
             auto* box  = new wxStaticBoxSizer(wxVERTICAL, this, "Colors");
             wxWindow* p = box->GetStaticBox();
@@ -194,21 +195,96 @@ public:
 
             box->Add(grid, 0, wxEXPAND | wxALL, 10);
 
+            auto* bottom = new wxBoxSizer(wxHORIZONTAL);
+
+            auto* leftBtns = new wxBoxSizer(wxVERTICAL);
             auto* copyRow = new wxBoxSizer(wxHORIZONTAL);
             m_btnCopy  = new wxButton(p, wxID_ANY, "Copy");
             m_btnPaste = new wxButton(p, wxID_ANY, "Paste");
             m_btnPaste->Enable(g_colorClipboard.valid);
             copyRow->Add(m_btnCopy,  0, wxRIGHT, 8);
             copyRow->Add(m_btnPaste);
-            box->Add(copyRow, 0, wxLEFT | wxBOTTOM, 10);
+            leftBtns->Add(copyRow, 0, wxBOTTOM, 8);
 
             auto* btnRow = new wxBoxSizer(wxHORIZONTAL);
             m_btnTest  = new wxButton(p, wxID_ANY, "Test");
             m_btnReset = new wxButton(p, wxID_ANY, "Reset");
             btnRow->Add(m_btnTest,  0, wxRIGHT, 8);
             btnRow->Add(m_btnReset);
-            box->Add(btnRow, 0, wxLEFT | wxBOTTOM, 10);
+            leftBtns->Add(btnRow);
+            bottom->Add(leftBtns, 0, wxALIGN_TOP | wxRIGHT, 24);
 
+            {
+                auto* filterCol = new wxBoxSizer(wxVERTICAL);
+                wxString choices[] = {
+                    "None",
+                    "Chromatic aberration",
+                    "CRT scan lines",
+                    "Inverted colors",
+                    "VHS glitches",
+                    "Pixelation",
+                    "Posterization",
+                    "Emboss",
+                    "Sobel",
+                    "Kuwahara",
+                };
+                int sel = static_cast<int>(std::clamp(props.filterEffect, 0u, 9u));
+                m_filter = new wxRadioBox(
+                    p, wxID_ANY, "Filter effects",
+                    wxDefaultPosition, wxDefaultSize,
+                    10, choices, 2, wxRA_SPECIFY_COLS);
+                m_filter->SetSelection(sel);
+                filterCol->Add(m_filter, 0, wxEXPAND | wxBOTTOM, 6);
+
+                auto* intenRow = new wxBoxSizer(wxHORIZONTAL);
+                intenRow->Add(lbl(p, "Intensity"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+                int inten = static_cast<int>(std::clamp(
+                    props.filterIntensity, FILTER_INTENSITY_MIN, FILTER_INTENSITY_MAX));
+                if (props.filterEffect == static_cast<uint32_t>(Cave::FilterEffect::Pixelation))
+                    inten = static_cast<int>(Cave::snapIntensityForPixelation(static_cast<uint32_t>(inten)));
+                m_filterIntensity = new wxSlider(
+                    p, wxID_ANY, inten,
+                    static_cast<int>(FILTER_INTENSITY_MIN),
+                    static_cast<int>(FILTER_INTENSITY_MAX));
+                intenRow->Add(m_filterIntensity, 1, wxEXPAND);
+                filterCol->Add(intenRow, 0, wxEXPAND);
+
+                auto snapPixelationIntensity = [this]() {
+                    if (!m_filter || !m_filterIntensity) return;
+                    if (m_filter->GetSelection() != static_cast<int>(Cave::FilterEffect::Pixelation))
+                        return;
+                    const int snapped = static_cast<int>(Cave::snapIntensityForPixelation(
+                        static_cast<uint32_t>(m_filterIntensity->GetValue())));
+                    if (m_filterIntensity->GetValue() != snapped)
+                        m_filterIntensity->SetValue(snapped);
+                };
+                auto syncIntensityEnabled = [this, snapPixelationIntensity]() {
+                    if (!m_filter || !m_filterIntensity) return;
+                    const int s = m_filter->GetSelection();
+                    // Invert / None have no variable intensity.
+                    const bool on = (s == static_cast<int>(Cave::FilterEffect::ChromaticAberration)
+                        || s == static_cast<int>(Cave::FilterEffect::CrtScanlines)
+                        || s == static_cast<int>(Cave::FilterEffect::VhsGlitches)
+                        || s == static_cast<int>(Cave::FilterEffect::Pixelation)
+                        || s == static_cast<int>(Cave::FilterEffect::Posterization)
+                        || s == static_cast<int>(Cave::FilterEffect::Emboss)
+                        || s == static_cast<int>(Cave::FilterEffect::Sobel)
+                        || s == static_cast<int>(Cave::FilterEffect::Kuwahara));
+                    m_filterIntensity->Enable(on);
+                    snapPixelationIntensity();
+                };
+                syncIntensityEnabled();
+                m_filter->Bind(wxEVT_RADIOBOX, [syncIntensityEnabled](wxCommandEvent&) {
+                    syncIntensityEnabled();
+                });
+                m_filterIntensity->Bind(wxEVT_SLIDER, [snapPixelationIntensity](wxCommandEvent&) {
+                    snapPixelationIntensity();
+                });
+
+                bottom->Add(filterCol, 1, wxEXPAND);
+            }
+
+            box->Add(bottom, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
             outer->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 8);
         }
 
@@ -301,6 +377,14 @@ public:
         m_props.hue               = clampSlider(m_hue,       HUE_MIN,                  HUE_MAX);
         m_props.sat               = clampSlider(m_sat,       SAT_MIN,                  SAT_MAX);
         m_props.lum               = clampSlider(m_lum,       LUM_MIN,                  LUM_MAX);
+        m_props.filterEffect      = m_filter
+            ? static_cast<uint32_t>(std::clamp(m_filter->GetSelection(), 0, 9))
+            : static_cast<uint32_t>(Cave::FilterEffect::None);
+        m_props.filterIntensity   = m_filterIntensity
+            ? clampSlider(m_filterIntensity, FILTER_INTENSITY_MIN, FILTER_INTENSITY_MAX)
+            : 100u;
+        if (m_props.filterEffect == static_cast<uint32_t>(Cave::FilterEffect::Pixelation))
+            m_props.filterIntensity = Cave::snapIntensityForPixelation(m_props.filterIntensity);
         if (m_editableBorders && m_editableBordersPtr)
             *m_editableBordersPtr = m_editableBorders->GetValue();
     }
@@ -361,6 +445,8 @@ private:
     wxSlider*   m_hue          = nullptr;
     wxSlider*   m_sat          = nullptr;
     wxSlider*   m_lum          = nullptr;
+    wxRadioBox* m_filter           = nullptr;
+    wxSlider*   m_filterIntensity  = nullptr;
     wxButton*   m_btnCount     = nullptr;
     wxButton*   m_btnCopy      = nullptr;
     wxButton*   m_btnPaste     = nullptr;

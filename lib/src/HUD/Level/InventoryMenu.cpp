@@ -3,6 +3,7 @@
 #include "Cave/Entity/Entity.h"
 #include "Cave/Entity/Fish.h"
 #include "Cave/Entity/Genom.h"
+#include "Cave/Entity/Pet.h"
 #include "Image/Texture.h"
 #include "Input/Input.h"
 #include "Utils/Counter.h"
@@ -59,6 +60,11 @@ Cave::Entity::Base HUD::Level::InventoryMenu::makeItemIcon(const Cave::Map::Inve
             ? static_cast<T>(slot.trapMonster)
             : T::Protozo,
         slot.trapLook);
+    case T::Pet: {
+        using P = Cave::Entity::Pet;
+        return Cave::Entity::Pet(
+            P::hasLookBits(slot.trapLook) ? slot.trapLook : P::randomLook());
+    }
     default:                return Cave::Entity::Base();
     }
 }
@@ -349,7 +355,14 @@ void HUD::Level::InventoryMenu::draw(sf::RenderTarget& target, sf::RenderStates 
                 }
             }
 
-            drawTile(target, states, tiles, cols, icon.item.getCurrentTextureIndex(), x, y);
+            if (icon.item.getType() == Cave::Entity::Type::Pet
+                && Cave::Entity::Pet::hasLook(icon.item)) {
+                drawTile(target, states, tiles, cols, icon.item.getCurrentTextureIndex(), x, y,
+                    Cave::Entity::Pet::spriteTint(icon.item.spawnCredit));
+            }
+            else {
+                drawTile(target, states, tiles, cols, icon.item.getCurrentTextureIndex(), x, y);
+            }
         }
 
         m_numbers.render(target, flat);

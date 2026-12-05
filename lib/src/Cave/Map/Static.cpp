@@ -1091,7 +1091,9 @@ bool Cave::Map::isMonsterWalkable(const int& index) const {
 void Cave::Map::coverPassableGate(const int& index) {
 	const Cave::Entity::Type type = getEntityType(index);
 	const bool surfaceElixir = type == Cave::Entity::Type::Elixir && isElixirSurface(index);
-	if (!isPassableGate(index) && type != Cave::Entity::Type::Water && !surfaceElixir)
+	const bool passableFlip = type == Cave::Entity::Type::Flipflop
+		&& Cave::Entity::Flipflop::isPassable(caveEntities[index]);
+	if (!isPassableGate(index) && type != Cave::Entity::Type::Water && !surfaceElixir && !passableFlip)
 		return;
 	if (static_cast<int>(m_coveredGate.size()) != width * height) {
 		m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
@@ -1167,8 +1169,25 @@ void Cave::Map::clearCoveredElixirSurface(const int& index) {
 		m_elixirSurfaceUnder[static_cast<size_t>(index)] = 0;
 }
 
+bool Cave::Map::restoreCoveredFlipflop(const int& index) {
+	if (!inBounds(index)) return false;
+	if (index >= static_cast<int>(m_coveredGate.size())) return false;
+	if (m_coveredGate[static_cast<size_t>(index)].getType() != Cave::Entity::Type::Flipflop)
+		return false;
+	caveEntities[index] = m_coveredGate[static_cast<size_t>(index)];
+	caveEntities[index].clearTransition();
+	m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+	return true;
+}
+
+bool Cave::Map::isPassableFlipflop(const int& index) const {
+	if (!inBounds(index)) return false;
+	return Cave::Entity::Flipflop::isPassable(caveEntities[index]);
+}
+
 bool Cave::Map::restoreCoveredPassable(const int& index) {
-	return restoreCoveredGate(index) || restoreCoveredWater(index) || restoreCoveredElixir(index);
+	return restoreCoveredGate(index) || restoreCoveredWater(index)
+		|| restoreCoveredElixir(index) || restoreCoveredFlipflop(index);
 }
 
 bool Cave::Map::isElixirSurfaceUnder(const int& index) const {
@@ -1202,6 +1221,7 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	if (Cave::Entity::isMonster(type)
 		|| Cave::Entity::isPlayer(type)
 		|| Cave::Entity::isJimlin(type)
+		|| type == Cave::Entity::Type::Pet
 		|| Cave::Entity::isJimlinShip(type))
 		return true;
 	if (type == T::Gate || type == T::PrivateGate)
@@ -1267,12 +1287,19 @@ bool Cave::Map::isWaterLoggable(const Cave::Entity::Base& entity) const {
 	case T::Portal:
 	case T::Well:
 	case T::Fan:
+	case T::Flipflop:
+	case T::Questo:
+	case T::Singer:
+	case T::SingerBlock:
+	case T::SingerDoor:
 	case T::MacowEggHatch:
 	case T::MacowEggCook:
 	case T::GallopEggPop:
 	case T::TrapFilling:
 	case T::TrapOpen:
 	case T::Sand:
+	case T::Shale:
+	case T::Stone:
 		return true;
 	default:
 		return false;

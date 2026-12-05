@@ -101,6 +101,7 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 
 	std::vector<int> bombIndices;
 	std::vector<int> fusion2Indices;
+	std::vector<int> tntIndices;
 	std::vector<int> wormFollowup;
 	const int ox = origin % width;
 	const int oy = origin / width;
@@ -175,6 +176,10 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 				bombIndices.push_back(explosionIndex);
 			if (explosionIndex != origin && type == Cave::Entity::Type::Fusion2)
 				fusion2Indices.push_back(explosionIndex);
+			// Detonator must blow every box. A blast that merely covers a neighbor
+			// would replace it before that box could explode on its own.
+			if (m_detonatorTriggered && explosionIndex != origin && type == Cave::Entity::Type::TNT)
+				tntIndices.push_back(explosionIndex);
 
 			setEntity(explosionIndex, Cave::Entity::SingularityExplosion(
 				Cave::Entity::Cosmic::burstSpawnAt(dx, dy)));
@@ -191,6 +196,8 @@ void Cave::Map::createSingularityExplosion(const int& origin) {
 		createExplosion(bombIndex, false);
 	for (int fusion2Index : fusion2Indices)
 		createHorizontalExplosion(fusion2Index);
+	for (int tntIndex : tntIndices)
+		createExplosion(tntIndex, false);
 
 	if (!wormFollowup.empty()) {
 		std::sort(wormFollowup.begin(), wormFollowup.end());
@@ -283,6 +290,7 @@ void Cave::Map::createViroBurst(const int& index) {
 void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, bool caveGullExplosion, bool rubyExplosion, bool pyrozoExplosion, bool viroExplosion, bool soulBulletExplosion) {
 	std::vector<int> bombIndices;
 	std::vector<int> fusion2Indices;
+	std::vector<int> tntIndices;
 	std::vector<int> wormFollowup;
 	m_explosionDepth++;
 	bool killedPlayer = false;
@@ -362,6 +370,10 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 		if (explosionIndex != origin && type == Cave::Entity::Type::Fusion2) {
 			fusion2Indices.push_back(explosionIndex);
 		}
+		// Detonator must blow every box. A blast that merely covers a neighbor
+		// would replace it before that box could explode on its own.
+		if (m_detonatorTriggered && explosionIndex != origin && type == Cave::Entity::Type::TNT)
+			tntIndices.push_back(explosionIndex);
 
 		if (rubyExplosion)
 			setEntity(explosionIndex, Cave::Entity::ChaosExplosion());
@@ -399,6 +411,8 @@ void Cave::Map::detonateCells(const int& origin, const std::vector<int>& cells, 
 	for (int fusion2Index : fusion2Indices) {
 		createHorizontalExplosion(fusion2Index);
 	}
+	for (int tntIndex : tntIndices)
+		createExplosion(tntIndex, false);
 
 	if (!wormFollowup.empty()) {
 		std::sort(wormFollowup.begin(), wormFollowup.end());

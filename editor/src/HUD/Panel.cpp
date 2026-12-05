@@ -52,6 +52,8 @@ HUD::Editor::Panel::Panel(::Editor* editor) : m_editor(editor), m_tileRenderer(&
         m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::Moss::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
+    for (const auto& variant : Cave::Entity::Sand::VARIANTS)
+        m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::Jimlin::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::Gate::VARIANTS)
@@ -66,6 +68,8 @@ HUD::Editor::Panel::Panel(::Editor* editor) : m_editor(editor), m_tileRenderer(&
         m_entities[variant.type] = getNewEntity(variant.type);
     for (const auto& variant : Cave::Entity::HiveWall::VARIANTS)
         m_entities[variant.type] = getNewEntity(variant.type);
+    for (const auto& variant : Cave::Entity::SingerDoor::VARIANTS)
+        m_entities[variant.type] = getNewEntity(variant.type);
 
     if (m_entities.count(Cave::Entity::Type::Genom)) {
         using G = Cave::Entity::Genom;
@@ -78,6 +82,8 @@ HUD::Editor::Panel::Panel(::Editor* editor) : m_editor(editor), m_tileRenderer(&
     }
     if (m_entities.count(Cave::Entity::Type::Fish))
         m_fishLook = m_entities[Cave::Entity::Type::Fish].spawnCredit;
+    if (m_entities.count(Cave::Entity::Type::Pet))
+        m_petLook = m_entities[Cave::Entity::Type::Pet].spawnCredit;
 
     // Palette slot shows the surface strip so the wave FX reads clearly.
     if (m_entities.count(Cave::Entity::Type::Elixir)) {
@@ -282,6 +288,16 @@ int HUD::Editor::Panel::miniTileIndex(Cave::Entity::Type type)
     case T::Molder:           return 166;
     case T::Radiozo:          return 167;
     case T::HeavenGull:       return 168;
+    case T::Hydran:           return 169;
+    case T::Shale:            return 170;
+    case T::Buoya:            return 171;
+    case T::Pet:              return 172;
+    case T::Stone:            return 173;
+    case T::Flipflop:         return 174;
+    case T::Questo:           return 175;
+    case T::SingerDoor:       return 176;
+    case T::Singer:           return 177;
+    case T::SingerBlock:      return 178;
     case T::MacowEggCook:
     case T::MacowEggCooked:   return 104;
     case T::Caterpillar:
@@ -435,6 +451,13 @@ void HUD::Editor::Panel::update(const Camera& panelCamera, const Camera* caveCam
                     ; // Hold last grow frame — never loop the sprout strip in the palette.
                 else if (type == Cave::Entity::Type::Sleeper)
                     m_entities[type].setAnimationFrame(0); // Sleep pose (sleeper_sleep frame 0).
+                else if (type == Cave::Entity::Type::Flipflop)
+                    m_entities[type].setAnimationFrame(0); // Solid pose only.
+                else if (type == Cave::Entity::Type::Questo)
+                    m_entities[type].setAnimationFrame(0);
+                else if (type == Cave::Entity::Type::SingerDoor
+                    || type == Cave::Entity::Type::SingerBlock)
+                    m_entities[type].setAnimationFrame(0);
                 else if (type == Cave::Entity::Type::Mole) {
                     if (m_entities[type].direction == Cave::Entity::Direction::NO_DIRECTION)
                         m_entities[type].direction = Cave::Entity::Direction::UP;
@@ -929,13 +952,15 @@ void HUD::Editor::Panel::pickEntityType(Cave::Entity::Type type) {
     if (Cave::Entity::isSoulVariant(type)) { setSoulType(type); return; }
     if (Cave::Entity::isDirtVariant(type)) { setDirtType(type); return; }
     if (Cave::Entity::isMossVariant(type)) { setMossType(type); return; }
-    if (Cave::Entity::isJimlin(type)) { setJimlinType(type); return; }
+    if (Cave::Entity::isSandVariant(type)) { setSandType(type); return; }
+    if (Cave::Entity::isJimlinSlotType(type)) { setJimlinType(type); return; }
     if (Cave::Entity::isGateVariant(type)) { setGateType(type); return; }
     if (Cave::Entity::isJimlinBlockVariant(type)) { setJimlinBlockType(type); return; }
     if (Cave::Entity::isJimlinShipVariant(type)) { setJimlinShipType(type); return; }
     if (Cave::Entity::isSpaceSlotType(type)) { setSpaceSlotType(type); return; }
     if (Cave::Entity::isHiveCreature(type)) { setHiveMatriarchType(type); return; }
     if (Cave::Entity::isHiveBuilding(type)) { setHiveWallType(type); return; }
+    if (Cave::Entity::isSingerSlotType(type)) { setSingerType(type); return; }
 
     for (int y = 0; y < TOTAL_PALETTE_ROWS; ++y) {
         for (int x = 0; x < 3; ++x) {
@@ -981,6 +1006,16 @@ bool HUD::Editor::Panel::isAngelSlot(const int& x, const int& y) const {
     return x == AngelSlotX && y == AngelSlotY;
 }
 
+bool HUD::Editor::Panel::isSingerSlot(const int& x, const int& y) const {
+    return x == SingerSlotX && y == SingerSlotY;
+}
+
+void HUD::Editor::Panel::setSingerType(Cave::Entity::Type type) {
+    if (!Cave::Entity::isSingerSlotType(type)) return;
+    m_singerType = type;
+    selectType(SingerSlotX, SingerSlotY);
+}
+
 void HUD::Editor::Panel::setAngelType(Cave::Entity::Type type) {
     if (!Cave::Entity::isAngelVariant(type)) return;
     m_angelType = type;
@@ -1011,6 +1046,16 @@ bool HUD::Editor::Panel::isMossSlot(const int& x, const int& y) const {
     return x == MossSlotX && y == MossSlotY;
 }
 
+bool HUD::Editor::Panel::isSandSlot(const int& x, const int& y) const {
+    return x == SandSlotX && y == SandSlotY;
+}
+
+void HUD::Editor::Panel::setSandType(Cave::Entity::Type type) {
+    if (!Cave::Entity::isSandVariant(type)) return;
+    m_sandType = type;
+    selectType(SandSlotX, SandSlotY);
+}
+
 void HUD::Editor::Panel::setMossType(Cave::Entity::Type type) {
     if (!Cave::Entity::isMossVariant(type)) return;
     m_mossType = type;
@@ -1022,7 +1067,7 @@ bool HUD::Editor::Panel::isJimlinSlot(const int& x, const int& y) const {
 }
 
 void HUD::Editor::Panel::setJimlinType(Cave::Entity::Type type) {
-    if (!Cave::Entity::isJimlin(type)) return;
+    if (!Cave::Entity::isJimlinSlotType(type)) return;
     m_jimlinType = type;
     selectType(JimlinSlotX, JimlinSlotY);
 }
@@ -1239,6 +1284,53 @@ int HUD::Editor::Panel::getFishPaletteLook() const {
     return Cave::Entity::Fish::packLook(0, 255);
 }
 
+void HUD::Editor::Panel::syncPetPaletteEntity() {
+    auto it = m_entities.find(Cave::Entity::Type::Pet);
+    if (it == m_entities.end()) return;
+    if (m_petRandomize)
+        it->second.spawnCredit = Cave::Entity::Pet::randomLook();
+    else {
+        if ((m_petLook & Cave::Entity::Pet::LOOK_VALID) == 0)
+            m_petLook = Cave::Entity::Pet::randomLook();
+        it->second.spawnCredit = m_petLook;
+    }
+}
+
+void HUD::Editor::Panel::setPetRandomize(bool randomize) {
+    if (m_petRandomize == randomize) return;
+    m_petRandomize = randomize;
+    auto it = m_entities.find(Cave::Entity::Type::Pet);
+    if (it == m_entities.end()) return;
+    if (randomize) {
+        it->second.spawnCredit = Cave::Entity::Pet::randomLook();
+    }
+    else {
+        if ((it->second.spawnCredit & Cave::Entity::Pet::LOOK_VALID) != 0)
+            m_petLook = it->second.spawnCredit;
+        if ((m_petLook & Cave::Entity::Pet::LOOK_VALID) == 0)
+            m_petLook = Cave::Entity::Pet::randomLook();
+        it->second.spawnCredit = m_petLook;
+    }
+}
+
+void HUD::Editor::Panel::setPetLook(int look) {
+    using P = Cave::Entity::Pet;
+    m_petLook = P::enforceLook(P::hue(look), P::satByte(look));
+    m_petRandomize = false;
+    auto it = m_entities.find(Cave::Entity::Type::Pet);
+    if (it != m_entities.end())
+        it->second.spawnCredit = m_petLook;
+}
+
+int HUD::Editor::Panel::getPetPaletteLook() const {
+    auto it = m_entities.find(Cave::Entity::Type::Pet);
+    if (it != m_entities.end() && (it->second.spawnCredit & Cave::Entity::Pet::LOOK_VALID) != 0)
+        return it->second.spawnCredit;
+    if ((m_petLook & Cave::Entity::Pet::LOOK_VALID) != 0)
+        return m_petLook;
+    return Cave::Entity::Pet::packLook(0, 255);
+}
+
 bool HUD::Editor::Panel::handleRightClick(sf::Vector2f vp, float panelX, float toolbarH) {
     float lx = vp.x - panelX;
     float ly = vp.y - toolbarH;
@@ -1265,8 +1357,10 @@ bool HUD::Editor::Panel::handleRightClick(sf::Vector2f vp, float panelX, float t
             || isGenomSlot(px, row)
             || isFishSlot(px, row)
             || isMossSlot(px, row)
+            || isSandSlot(px, row)
             || isHiveMatriarchSlot(px, row)
-            || isHiveWallSlot(px, row))
+            || isHiveWallSlot(px, row)
+            || isSingerSlot(px, row))
         {
             selectType(px, row);
             if (m_fillSelected == 3) m_fillSelected = 0;
@@ -1345,99 +1439,105 @@ Cave::Entity::Type HUD::Editor::Panel::getType(const int& x, const int& y) const
     case 27: return Cave::Entity::Type::TubeDown;
     case 28: return Cave::Entity::Type::StartDoor;
     case 29: return Cave::Entity::Type::ExitDoor;
-    case 30: return Cave::Entity::Type::Sand;
-    case 31: return Cave::Entity::Type::Gravel;
-    case 32: return Cave::Entity::Type::Chum;
-    case 33: return Cave::Entity::Type::Magma;
-    case 34: return m_mossType;
-    case 35: return Cave::Entity::Type::Snow;
-    case 36: return Cave::Entity::Type::Nebula;
-    case 37: return Cave::Entity::Type::Water;
-    case 38: return Cave::Entity::Type::Elixir;
-    case 39: return Cave::Entity::Type::MagicBoulder;
-    case 40: return Cave::Entity::Type::HotBoulder;
-    case 41: return Cave::Entity::Type::MossyBoulder;
-    case 42: return Cave::Entity::Type::SnowBoulder;
-    case 43: return Cave::Entity::Type::HollowDiamond;
-    case 44: return Cave::Entity::Type::Paragon;
-    case 45: return Cave::Entity::Type::Ruby;
-    case 46: return Cave::Entity::Type::Pyrobe;
-    case 47: return Cave::Entity::Type::Spinel;
-    case 48: return Cave::Entity::Type::Hourglass;
-    case 49: return Cave::Entity::Type::Emerald;
-    case 50: return Cave::Entity::Type::Lapis;
-    case 51: return Cave::Entity::Type::TimeBomb;
-    case 52: return Cave::Entity::Type::TrapEmpty;
-    case 53: return Cave::Entity::Type::Landmine;
-    case 54: return Cave::Entity::Type::Lock;
-    case 55: return Cave::Entity::Type::Key;
-    case 56: return Cave::Entity::Type::Fan;
-    case 57: return m_gateType;
-    case 58: return m_jimlinBlockType;
-    case 59: return m_jimlinShipType;
-    case 60: return Cave::Entity::Type::Well;
-    case 61: return Cave::Entity::Type::Portal;
-    case 62: return Cave::Entity::Type::ObsidianWall;
-    case 63: return Cave::Entity::Type::Lava;
-    case 64: return Cave::Entity::Type::Buildit;
-    case 65: return Cave::Entity::Type::Spinner;
-    case 66: return Cave::Entity::Type::Blob;
-    case 67: return Cave::Entity::Type::Sludg;
-    case 68: return m_pegulType;
-    case 69: return Cave::Entity::Type::BoulderEater;
-    case 70: return Cave::Entity::Type::Pyram;
-    case 71: return Cave::Entity::Type::Creep;
-    case 72: return Cave::Entity::Type::GallopEgg;
-    case 73: return Cave::Entity::Type::Gallop;
-    case 74: return Cave::Entity::Type::GallopQueen;
-    case 75: return Cave::Entity::Type::Tetrapus;
-    case 76: return Cave::Entity::Type::Glutton;
-    case 77: return Cave::Entity::Type::Binocule;
-    case 78: return m_fusionType;
-    case 79: return Cave::Entity::Type::Puffer;
-    case 80: return Cave::Entity::Type::Charger;
-    case 81: return m_pyrozoType;
-    case 82: return Cave::Entity::Type::Hellgull;
-    case 83: return Cave::Entity::Type::Charia;
-    case 84: return Cave::Entity::Type::Worm;
-    case 85: return Cave::Entity::Type::Plankton;
-    case 86: return Cave::Entity::Type::Mole;
-    case 87: return Cave::Entity::Type::MacowEgg;
-    case 88: return Cave::Entity::Type::Macow;
-    case 89: return Cave::Entity::Type::Jelly;
-    case 90: return Cave::Entity::Type::Caterpillar;
-    case 91: return Cave::Entity::Type::Butterfly;
-    case 92: return Cave::Entity::Type::Mimic;
-    case 93: return Cave::Entity::Type::Shade;
-    case 94: return Cave::Entity::Type::Grouper;
-    case 95: return Cave::Entity::Type::Genom;
-    case 96: return Cave::Entity::Type::Compressor;
-    case 97: return m_hiveMatriarchType;
-    case 98: return m_hiveWallType;
-    case 99: return Cave::Entity::Type::Fish;
-    case 100: return Cave::Entity::Type::Coral;
-    case 101: return Cave::Entity::Type::Parasite;
-    case 102: return Cave::Entity::Type::Puppeteer;
-    case 103: return Cave::Entity::Type::Squipus;
-    case 104: return Cave::Entity::Type::Predator;
-    case 105: return Cave::Entity::Type::Patrol;
-    case 106: return Cave::Entity::Type::Quasar;
-    case 107: return Cave::Entity::Type::Sentinel;
-    case 108: return Cave::Entity::Type::Viro;
-    case 109: return Cave::Entity::Type::Shelled;
-    case 110: return Cave::Entity::Type::Yeti;
-    case 111: return Cave::Entity::Type::Sleeper;
-    case 112: return Cave::Entity::Type::SnowStorm;
-    case 113: return m_soulType;
-    case 114: return Cave::Entity::Type::Radiozo;
-    case 115: return Cave::Entity::Type::HeavenGull;
-    case 116: return Cave::Entity::Type::Zohal;
-    case 117: return Cave::Entity::Type::Funnel;
-    case 118: return Cave::Entity::Type::Molder;
-    case 119: return Cave::Entity::Type::Mesmer;
-    case 120: return Cave::Entity::Type::Agent;
-    case 121: return m_angelType;
-    case 122: return m_jimlinType;
+    case 30: return m_sandType;
+    case 31: return Cave::Entity::Type::Shale;
+    case 32: return Cave::Entity::Type::Gravel;
+    case 33: return Cave::Entity::Type::Chum;
+    case 34: return Cave::Entity::Type::Magma;
+    case 35: return m_mossType;
+    case 36: return Cave::Entity::Type::Snow;
+    case 37: return Cave::Entity::Type::Nebula;
+    case 38: return Cave::Entity::Type::Water;
+    case 39: return Cave::Entity::Type::Elixir;
+    case 40: return Cave::Entity::Type::MagicBoulder;
+    case 41: return Cave::Entity::Type::HotBoulder;
+    case 42: return Cave::Entity::Type::MossyBoulder;
+    case 43: return Cave::Entity::Type::SnowBoulder;
+    case 44: return Cave::Entity::Type::HollowDiamond;
+    case 45: return Cave::Entity::Type::Paragon;
+    case 46: return Cave::Entity::Type::Ruby;
+    case 47: return Cave::Entity::Type::Pyrobe;
+    case 48: return Cave::Entity::Type::Spinel;
+    case 49: return Cave::Entity::Type::Hourglass;
+    case 50: return Cave::Entity::Type::Emerald;
+    case 51: return Cave::Entity::Type::Lapis;
+    case 52: return Cave::Entity::Type::TimeBomb;
+    case 53: return Cave::Entity::Type::TrapEmpty;
+    case 54: return Cave::Entity::Type::Landmine;
+    case 55: return Cave::Entity::Type::Lock;
+    case 56: return Cave::Entity::Type::Key;
+    case 57: return Cave::Entity::Type::Fan;
+    case 58: return m_gateType;
+    case 59: return m_jimlinBlockType;
+    case 60: return m_jimlinShipType;
+    case 61: return Cave::Entity::Type::Well;
+    case 62: return Cave::Entity::Type::Portal;
+    case 63: return Cave::Entity::Type::Flipflop;
+    case 64: return Cave::Entity::Type::Questo;
+    case 65: return m_singerType;
+    case 66: return Cave::Entity::Type::ObsidianWall;
+    case 67: return Cave::Entity::Type::Lava;
+    case 68: return Cave::Entity::Type::Buildit;
+    case 69: return Cave::Entity::Type::Spinner;
+    case 70: return Cave::Entity::Type::Blob;
+    case 71: return Cave::Entity::Type::Sludg;
+    case 72: return m_pegulType;
+    case 73: return Cave::Entity::Type::BoulderEater;
+    case 74: return Cave::Entity::Type::Pyram;
+    case 75: return Cave::Entity::Type::GallopQueen;
+    case 76: return Cave::Entity::Type::GallopEgg;
+    case 77: return Cave::Entity::Type::Gallop;
+    case 78: return Cave::Entity::Type::Creep;
+    case 79: return Cave::Entity::Type::Tetrapus;
+    case 80: return Cave::Entity::Type::Glutton;
+    case 81: return Cave::Entity::Type::Binocule;
+    case 82: return m_fusionType;
+    case 83: return Cave::Entity::Type::Puffer;
+    case 84: return Cave::Entity::Type::Charger;
+    case 85: return m_pyrozoType;
+    case 86: return Cave::Entity::Type::Hellgull;
+    case 87: return Cave::Entity::Type::Charia;
+    case 88: return Cave::Entity::Type::Worm;
+    case 89: return Cave::Entity::Type::Plankton;
+    case 90: return Cave::Entity::Type::Mole;
+    case 91: return Cave::Entity::Type::MacowEgg;
+    case 92: return Cave::Entity::Type::Macow;
+    case 93: return Cave::Entity::Type::Jelly;
+    case 94: return Cave::Entity::Type::Caterpillar;
+    case 95: return Cave::Entity::Type::Butterfly;
+    case 96: return Cave::Entity::Type::Mimic;
+    case 97: return Cave::Entity::Type::Shade;
+    case 98: return Cave::Entity::Type::Grouper;
+    case 99: return Cave::Entity::Type::Genom;
+    case 100: return m_hiveWallType;
+    case 101: return m_hiveMatriarchType;
+    case 102: return Cave::Entity::Type::Compressor;
+    case 103: return Cave::Entity::Type::Fish;
+    case 104: return Cave::Entity::Type::Coral;
+    case 105: return Cave::Entity::Type::Hydran;
+    case 106: return Cave::Entity::Type::Buoya;
+    case 107: return Cave::Entity::Type::Squipus;
+    case 108: return Cave::Entity::Type::Parasite;
+    case 109: return Cave::Entity::Type::Puppeteer;
+    case 110: return Cave::Entity::Type::Predator;
+    case 111: return Cave::Entity::Type::Patrol;
+    case 112: return Cave::Entity::Type::Quasar;
+    case 113: return Cave::Entity::Type::Sentinel;
+    case 114: return Cave::Entity::Type::Viro;
+    case 115: return Cave::Entity::Type::Shelled;
+    case 116: return Cave::Entity::Type::Yeti;
+    case 117: return Cave::Entity::Type::Sleeper;
+    case 118: return Cave::Entity::Type::SnowStorm;
+    case 119: return m_soulType;
+    case 120: return Cave::Entity::Type::Radiozo;
+    case 121: return Cave::Entity::Type::HeavenGull;
+    case 122: return Cave::Entity::Type::Zohal;
+    case 123: return Cave::Entity::Type::Funnel;
+    case 124: return Cave::Entity::Type::Molder;
+    case 125: return Cave::Entity::Type::Mesmer;
+    case 126: return Cave::Entity::Type::Agent;
+    case 127: return m_angelType;
+    case 128: return m_jimlinType;
     default: return Cave::Entity::Type::NoType;
     }
 }
@@ -1501,6 +1601,10 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
         if (const char* label = labelOf(Cave::Entity::Moss::VARIANTS, type))
             return label;
     }
+    else if (isSandSlot(x, y)) {
+        if (const char* label = labelOf(Cave::Entity::Sand::VARIANTS, type))
+            return label;
+    }
     else if (isJimlinSlot(x, y)) {
         if (const char* label = labelOf(Cave::Entity::Jimlin::VARIANTS, type))
             return std::string("Jimlin ") + label;
@@ -1525,6 +1629,10 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
     else if (isHiveMatriarchSlot(x, y)) {
         if (const char* label = labelOf(Cave::Entity::HiveMatriarch::VARIANTS, type))
             return std::string("Hive ") + label;
+    }
+    else if (isSingerSlot(x, y)) {
+        if (const char* label = labelOf(Cave::Entity::SingerDoor::VARIANTS, type))
+            return label;
     }
     else if (isHiveWallSlot(x, y)) {
         if (const char* label = labelOf(Cave::Entity::HiveWall::VARIANTS, type))
@@ -1641,9 +1749,19 @@ std::string HUD::Editor::Panel::getPaletteSlotName(const int& x, const int& y) c
     case Cave::Entity::Type::Paragon: return "Paragon";
     case Cave::Entity::Type::Zohal: return "Zohal";
     case Cave::Entity::Type::Sand: return "Sand";
+    case Cave::Entity::Type::Stone: return "Stone";
     case Cave::Entity::Type::Molder: return "Molder";
     case Cave::Entity::Type::Radiozo: return "Radiozo";
     case Cave::Entity::Type::HeavenGull: return "Heaven Gull";
+    case Cave::Entity::Type::Hydran: return "Hydran";
+    case Cave::Entity::Type::Shale: return "Shale";
+    case Cave::Entity::Type::Flipflop: return "Flipflop";
+    case Cave::Entity::Type::Questo: return "Questo";
+    case Cave::Entity::Type::SingerDoor: return "Singer Door";
+    case Cave::Entity::Type::Singer: return "Singer";
+    case Cave::Entity::Type::SingerBlock: return "Singer Block";
+    case Cave::Entity::Type::Buoya: return "Buoya";
+    case Cave::Entity::Type::Pet: return "Pet";
     case Cave::Entity::Type::Lock: return "Lock";
     case Cave::Entity::Type::Key: return "Key";
     case Cave::Entity::Type::Spinel: return "Spinel";
@@ -1834,9 +1952,24 @@ Cave::Entity::Base HUD::Editor::Panel::getNewEntity(Cave::Entity::Type type) {
     case Cave::Entity::Type::Paragon:         return Cave::Entity::Paragon();
     case Cave::Entity::Type::Zohal:           return Cave::Entity::Zohal();
     case Cave::Entity::Type::Sand:            return Cave::Entity::Sand();
+    case Cave::Entity::Type::Stone:           return Cave::Entity::Stone();
     case Cave::Entity::Type::Molder:          return Cave::Entity::Molder();
     case Cave::Entity::Type::Radiozo:         return Cave::Entity::Radiozo();
     case Cave::Entity::Type::HeavenGull:      return Cave::Entity::HeavenGull();
+    case Cave::Entity::Type::Hydran:          return Cave::Entity::Hydran();
+    case Cave::Entity::Type::Shale:           return Cave::Entity::Shale();
+    case Cave::Entity::Type::Flipflop:        return Cave::Entity::Flipflop();
+    case Cave::Entity::Type::Questo:          return Cave::Entity::Questo();
+    case Cave::Entity::Type::SingerDoor:      return Cave::Entity::SingerDoor();
+    case Cave::Entity::Type::Singer:          return Cave::Entity::Singer();
+    case Cave::Entity::Type::SingerBlock:     return Cave::Entity::SingerBlock();
+    case Cave::Entity::Type::Buoya:           return Cave::Entity::Buoya();
+    case Cave::Entity::Type::Pet: {
+        Cave::Entity::Pet pet;
+        if (!m_petRandomize && (m_petLook & Cave::Entity::Pet::LOOK_VALID) != 0)
+            pet.spawnCredit = m_petLook;
+        return pet;
+    }
     case Cave::Entity::Type::Lock:            return Cave::Entity::Lock();
     case Cave::Entity::Type::Key:             return Cave::Entity::Key();
     case Cave::Entity::Type::Spinel:          return Cave::Entity::Spinel();

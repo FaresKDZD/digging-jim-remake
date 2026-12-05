@@ -422,6 +422,9 @@ namespace Cave::Entity {
         /// @brief Viro overlay: -1 none/done, -2 mounting slide, >=0 infest strip active.
         int viroInfestOverlay = -1;
 
+        /// @brief Consecutive game ticks this monster has spent in water (drown timer).
+        int waterTicks = 0;
+
     protected:
 
         /// @brief Entity type identifier.

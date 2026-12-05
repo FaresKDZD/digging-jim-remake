@@ -91,11 +91,15 @@ void main()
     // white multiply are unchanged: filter(tex) == filter(tex * 1).
     vec3 coloured = src * gl_Color.rgb;
 
-    // Alpha < 0.5 (Fish spriteTint / Genom wings-eyes-mouth): protect light pixels
-    // from the multiply tint before the cave filter runs.
+    // Alpha < 0.5: protect light pixels from the multiply tint before the cave filter.
+    // Fish / Genom (a≈0): smoothstep(0.55, 0.92).
+    // Pet (a≈30/255): same idea, edges shifted toward the darks so more light greys stay uncolored.
     if (gl_Color.a < 0.5) {
         float lum = max(src.r, max(src.g, src.b));
-        float tintAmt = 1.0 - smoothstep(0.55, 0.92, lum);
+        vec2 edge = (gl_Color.a > 0.05 && gl_Color.a < 0.25)
+            ? vec2(0.60, 0.95)
+            : vec2(0.55, 0.92);
+        float tintAmt = 1.0 - smoothstep(edge.x, edge.y, lum);
         coloured = mix(src, coloured, tintAmt);
     }
 

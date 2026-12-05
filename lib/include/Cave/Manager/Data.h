@@ -78,7 +78,13 @@ namespace Cave {
          */
         std::vector<PortalRecord> portals;
 
-        /// @brief Sticky layer/hue look for each Genom / GenomEgg / Fish in this cave.
+        /// @brief Per-Questo quest. packed = kind | (monster << 8) | (count << 24).
+        std::vector<PortalRecord> quests;
+
+        /// @brief Band number for Singer, Singer Door, and Singer Block. packed = band.
+        std::vector<PortalRecord> singerBands;
+
+        /// @brief Sticky layer/hue look for each Genom / GenomEgg / Fish / Pet in this cave.
         std::vector<GenomRecord> genoms;
 
         /// @brief Monsters left in a hive hunter bubble (editor / save).

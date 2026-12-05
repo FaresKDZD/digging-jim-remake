@@ -567,6 +567,16 @@ static char entityTypeToTile(Cave::Entity::Type type)
     case Cave::Entity::Type::SoulBullet:          return 181;
     case Cave::Entity::Type::Radiozo:             return 182;
     case Cave::Entity::Type::HeavenGull:          return 183;
+    case Cave::Entity::Type::Hydran:              return 184;
+    case Cave::Entity::Type::Shale:               return 185;
+    case Cave::Entity::Type::Buoya:               return 186;
+    case Cave::Entity::Type::Pet:                 return 187;
+    case Cave::Entity::Type::Stone:               return 188;
+    case Cave::Entity::Type::Flipflop:            return 192;
+    case Cave::Entity::Type::Questo:              return 193;
+    case Cave::Entity::Type::SingerDoor:          return 194;
+    case Cave::Entity::Type::Singer:              return 195;
+    case Cave::Entity::Type::SingerBlock:         return 196;
     default:                                      return 0;
     }
 }
@@ -586,9 +596,21 @@ static char entityToTile(const Cave::Entity::Base& entity)
         default:                             return 151;
         }
     }
+    // Shale rotation is stored in the tile id so undo / save keep facing.
+    if (entity.getType() == Cave::Entity::Type::Shale) {
+        switch (Cave::Entity::Shale::rotationDegrees(entity)) {
+        case 90:  return static_cast<char>(189);
+        case 180: return static_cast<char>(190);
+        case 270: return static_cast<char>(191);
+        default:  return static_cast<char>(185);
+        }
+    }
     // Bare Shelled persists as tile 164 so sim-keep / save does not re-shield it.
     if (Cave::Entity::Shelled::isBare(entity))
         return 164;
+    if (entity.getType() == Cave::Entity::Type::SingerBlock)
+        return static_cast<char>(Cave::Entity::SingerBlock::TILE_BASE
+            + Cave::Entity::SingerBlock::note(entity));
     return entityTypeToTile(entity.getType());
 }
 
@@ -645,6 +667,8 @@ void Editor::copyLevel(const Cave::Map& map)
     map.collectWaterUnderRecords(m_clipboardWaterUnders);
     map.collectElixirSurfaceUnderRecords(m_clipboardElixirSurfaceUnders);
     map.collectTrapFullRecords(m_clipboardTrapFulls);
+    map.collectQuestoRecords(m_clipboardQuests);
+    map.collectSingerBandRecords(m_clipboardSingerBands);
 }
 
 void Editor::pasteLevel(Cave::Map& map)
@@ -655,7 +679,7 @@ void Editor::pasteLevel(Cave::Map& map)
         || m_clipboardTileData.size() != (size_t)(p.width * p.height))
         return;
     game.setCaveProperties(p);
-    map.generateMap(&p, m_clipboardTileData, m_clipboardWells, m_clipboardPortals, m_clipboardCosmics, m_clipboardGenoms, m_clipboardHiveBubbles, m_clipboardWaterUnders, m_clipboardTrapFulls, m_clipboardElixirSurfaceUnders);
+    map.generateMap(&p, m_clipboardTileData, m_clipboardWells, m_clipboardPortals, m_clipboardCosmics, m_clipboardGenoms, m_clipboardHiveBubbles, m_clipboardWaterUnders, m_clipboardTrapFulls, m_clipboardElixirSurfaceUnders, m_clipboardQuests, m_clipboardSingerBands);
     map.setEditorMode();
     m_isDirty = true;
 }
@@ -693,6 +717,8 @@ void Editor::copySelection(const Cave::Map& map)
     m_selectionGenomPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
     m_selectionTrapPacked.assign((size_t)m_clipW * (size_t)m_clipH, 0);
     m_selectionTrapLook.assign((size_t)m_clipW * (size_t)m_clipH, 0);
+    m_selectionQuestoPacked.assign((size_t)m_clipW * (size_t)m_clipH, -1);
+    m_selectionSingerBand.assign((size_t)m_clipW * (size_t)m_clipH, -1);
     for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x) {
             const int i = (y - y0) * m_clipW + (x - x0);
@@ -714,9 +740,16 @@ void Editor::copySelection(const Cave::Map& map)
                 }
                 if (type == Cave::Entity::Type::Portal)
                     m_selectionPortalPacked[i] = e.targetIndex;
+                if (type == Cave::Entity::Type::Questo)
+                    m_selectionQuestoPacked[i] = e.homeIndex;
+                if (type == Cave::Entity::Type::Singer
+                    || type == Cave::Entity::Type::SingerDoor
+                    || type == Cave::Entity::Type::SingerBlock)
+                    m_selectionSingerBand[i] = Cave::Entity::singerPersistPacked(e);
                 if (type == Cave::Entity::Type::Genom
                     || type == Cave::Entity::Type::GenomEgg
-                    || type == Cave::Entity::Type::Fish)
+                    || type == Cave::Entity::Type::Fish
+                    || type == Cave::Entity::Type::Pet)
                     m_selectionGenomPacked[i] = e.spawnCredit;
                 if (type == Cave::Entity::Type::TrapFull
                     || type == Cave::Entity::Type::TrapFilling) {
@@ -744,19 +777,30 @@ void Editor::pasteSelection(Cave::Map& map, int destX, int destY)
         if (tile == 13 || tile == 14)
             tile = 0;
         Cave::Entity::Base e = Cave::Data::getTileEntity(tile);
-        if (tile == 54 && (size_t)clipI < m_selectionWellPacked.size()
+        // Tile ids past 127 are negative when stored in char. Compare the unsigned id.
+        const unsigned char utile = static_cast<unsigned char>(tile);
+        if (utile == 54 && (size_t)clipI < m_selectionWellPacked.size()
             && m_selectionWellPacked[clipI] != 0) {
             e.targetIndex = m_selectionWellPacked[clipI];
             if ((size_t)clipI < m_selectionWellCap.size() && m_selectionWellCap[clipI] > 0)
                 Cave::Entity::Well::setCap(e, m_selectionWellCap[clipI]);
         }
-        if (tile == 49 && (size_t)clipI < m_selectionPortalPacked.size())
+        if (utile == 49 && (size_t)clipI < m_selectionPortalPacked.size())
             e.targetIndex = m_selectionPortalPacked[clipI];
-        if ((tile == 121 || tile == 123 || tile == 139)
+        if (utile == 193 && (size_t)clipI < m_selectionQuestoPacked.size()
+            && m_selectionQuestoPacked[clipI] >= 0) {
+            e.homeIndex = m_selectionQuestoPacked[clipI];
+            e.dutyTicks = -1;
+        }
+        if ((utile == 194 || utile == 195 || (utile >= 196 && utile <= 207))
+            && (size_t)clipI < m_selectionSingerBand.size()
+            && m_selectionSingerBand[clipI] >= 0)
+            Cave::Entity::applySingerPersist(e, m_selectionSingerBand[clipI]);
+        if ((utile == 121 || utile == 123 || utile == 139 || utile == 187)
             && (size_t)clipI < m_selectionGenomPacked.size()
             && m_selectionGenomPacked[clipI] != 0)
             e.spawnCredit = m_selectionGenomPacked[clipI];
-        if (tile == 117 && (size_t)clipI < m_selectionTrapPacked.size()) {
+        if (utile == 117 && (size_t)clipI < m_selectionTrapPacked.size()) {
             const int packed = m_selectionTrapPacked[clipI];
             const auto contained = static_cast<Cave::Entity::Type>(packed & 0xFFFF);
             const auto face = static_cast<Cave::Entity::Direction>((packed >> 16) & 0xFF);
@@ -783,7 +827,7 @@ void Editor::pasteSelection(Cave::Map& map, int destX, int destY)
             if (tx < minX || tx > maxX) continue;
             const int clipI = y * m_clipW + x;
             char tile = m_selectionClipboard[clipI];
-            // Charger=53, Worm=101 — deferred so body inflate is not wiped.
+            // Charger=53, Worm=101 ? deferred so body inflate is not wiped.
             if (tile == 53 || tile == 101)
                 tile = 0;
             placeTile(tx, ty, tile, clipI);
@@ -845,6 +889,8 @@ void Editor::syncCurrentCave(Cave::Map& map, Cave::File& loadedFile, int current
     map.collectWaterUnderRecords(cave.waterUnders);
     map.collectElixirSurfaceUnderRecords(cave.elixirSurfaceUnders);
     map.collectTrapFullRecords(cave.trapFulls);
+    map.collectQuestoRecords(cave.quests);
+    map.collectSingerBandRecords(cave.singerBands);
 }
 
 void Editor::insertLevel(Cave::Map& map, Cave::File& loadedFile, int& currentCaveIndex)
@@ -866,7 +912,7 @@ void Editor::insertLevel(Cave::Map& map, Cave::File& loadedFile, int& currentCav
 
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
-    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
+    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders, cave.quests, cave.singerBands);
     map.setEditorMode();
 }
 
@@ -1004,7 +1050,7 @@ void Editor::deleteLevel(Cave::Map& map, Cave::File& loadedFile, int& currentCav
 
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
-    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
+    map.generateMap(&cave.properties, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders, cave.quests, cave.singerBands);
     map.setEditorMode();
 }
 
@@ -1086,7 +1132,7 @@ void Editor::applyEditorSnapshot(const EditorSnapshot& snap, Cave::Map& map, Cav
     const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
     game.setCaveProperties(cave.properties);
     auto p = game.getCaveProperties();
-    map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
+    map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders, cave.quests, cave.singerBands);
     map.setEditorMode();
 
     const bool sameLayout = prevCave == currentCaveIndex && prevW == map.width && prevH == map.height;
@@ -1135,7 +1181,7 @@ void Editor::stopSimulate(Cave::Map& map, Cave::File& loadedFile, int& currentCa
         0);
 
     if (allowCancel && keep == 0)
-        return; // Cancel — leave Simulate running
+        return; // Cancel ? leave Simulate running
 
     m_simulating = false;
     if (keep == 1)
@@ -1150,7 +1196,7 @@ void Editor::stopSimulate(Cave::Map& map, Cave::File& loadedFile, int& currentCa
             const Cave::Data& cave = loadedFile.caves[currentCaveIndex];
             game.setCaveProperties(cave.properties);
             auto p = game.getCaveProperties();
-            map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders);
+            map.generateMap(&p, cave.tileData, cave.wells, cave.portals, cave.cosmics, cave.genoms, cave.hiveBubbles, cave.waterUnders, cave.trapFulls, cave.elixirSurfaceUnders, cave.quests, cave.singerBands);
         }
         map.setEditorMode();
         return;
@@ -1596,7 +1642,7 @@ bool Editor::run()
     auto toggleFullscreen = [&]()
     {
         ImGui::SFML::Shutdown();
-        // Reset to arrow before window.create() — SFML reapplies the stored cursor
+        // Reset to arrow before window.create() ? SFML reapplies the stored cursor
         // during window recreation, and a stale X11 cursor XID causes BadCursor on Linux/WSL.
         { sf::Cursor arrow(sf::Cursor::Type::Arrow); window.setMouseCursor(arrow); }
         if (!isFullscreen)
@@ -1900,6 +1946,19 @@ bool Editor::run()
         }
     };
 
+    sf::Shader caveFilterShader;
+    bool caveFilterOk = caveFilterShader.loadFromFile(
+        "./assets/shaders/cave_filter.frag", sf::Shader::Type::Fragment);
+    if (caveFilterOk) {
+        caveFilterShader.setUniform("mode", 0.f);
+        caveFilterShader.setUniform("intensity", 1.f);
+        caveFilterShader.setUniform("time", 0.f);
+        caveFilterShader.setUniform("textureSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        caveFilterShader.setUniform("viewCenter", sf::Glsl::Vec2{ 0.f, 0.f });
+        caveFilterShader.setUniform("viewSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+        caveFilterShader.setUniform("pixelBlock", 1.f);
+    }
+
     auto blitCavePreview = [&](sf::RenderTarget& target) {
         const sf::View worldView = caveCamera.view();
         caveSceneRt.setView(worldView);
@@ -2163,6 +2222,41 @@ bool Editor::run()
             }
         }
 
+        // Cave post filter on the map preview only (no toolbar / panel UI).
+        {
+            const uint32_t filterMode = game.getFilterEffect();
+            if (caveFilterOk
+                && filterMode != static_cast<uint32_t>(Cave::FilterEffect::None)
+                && filterMode <= static_cast<uint32_t>(Cave::FilterEffect::Kuwahara)) {
+                caveFilterShader.setUniform("mode", static_cast<float>(filterMode));
+                caveFilterShader.setUniform("intensity",
+                    static_cast<float>(std::clamp(game.getFilterIntensity(), 0u, 100u)) / 100.f);
+                caveFilterShader.setUniform("time", static_cast<float>(globalCounter) * 0.14f);
+                caveFilterShader.setUniform("textureSize", sf::Glsl::Vec2{ MAP_W, MAP_H });
+                caveFilterShader.setUniform("pixelBlock",
+                    static_cast<float>(Cave::pixelationBlockSize(game.getFilterIntensity())));
+                {
+                    const sf::Vector2f c = caveCamera.getCenter();
+                    const sf::Vector2f s = caveCamera.getSize();
+                    caveFilterShader.setUniform("viewCenter", sf::Glsl::Vec2{ c.x, c.y });
+                    caveFilterShader.setUniform("viewSize", sf::Glsl::Vec2{ s.x, s.y });
+                }
+                caveFilterShader.setUniform("texture", sf::Shader::CurrentTexture);
+                sf::RenderTexture& destRt = fromScene ? waterFxRt : caveSceneRt;
+                destRt.setView(screenView);
+                destRt.clear(sf::Color::Black);
+                {
+                    sf::RenderStates filterStates;
+                    filterStates.shader = &caveFilterShader;
+                    filterStates.blendMode = sf::BlendNone;
+                    destRt.draw(sf::Sprite(*caveTex), filterStates);
+                }
+                destRt.display();
+                caveTex = &destRt.getTexture();
+                fromScene = !fromScene;
+            }
+        }
+
         sf::Sprite caveSpr(*caveTex);
         caveSpr.setPosition({ 0.f, TOOLBAR_H });
         const sf::View prev = target.getView();
@@ -2310,6 +2404,10 @@ bool Editor::run()
     bool         openTilePicker   = false;
     bool         openWellProps    = false;
     bool         openPortalProps  = false;
+    bool         openQuestoProps  = false;
+    bool         openSingerPicker = false;
+    bool         openSingerBlockProps = false;
+    bool         openSingerBandProps = false;
     bool         openPegulPicker  = false;
     bool         openFusionPicker = false;
     bool         openPyrozoPicker = false;
@@ -2322,9 +2420,11 @@ bool Editor::run()
     bool         openCosmicPicker = false;
     bool         openGenomProps   = false;
     bool         openFishProps    = false;
+    bool         openPetProps     = false;
     bool         openHiveMatriarchPicker = false;
     bool         openHiveWallPicker = false;
     bool         openMossPicker = false;
+    bool         openSandPicker = false;
     bool         probeUndoSaved = false;
     int          wellPropsIndex   = -1;
     int          paletteTipSlotX  = -1;
@@ -2437,7 +2537,7 @@ bool Editor::run()
                         if (editorPanel.handleRightClick(vp, PANEL_X, TOOLBAR_H))
                         {
                             tilePickerPos = ImVec2((float)e->position.x, (float)e->position.y);
-                            // Simulate speed menu consumes the click — skip palette pickers.
+                            // Simulate speed menu consumes the click ? skip palette pickers.
                             if (!m_openSimSpeedMenu)
                             {
                                 if (Cave::Entity::isSpaceSlotType(editorPanel.getSelectedType()))
@@ -2448,8 +2548,12 @@ bool Editor::run()
                                     openPyrozoPicker = true;
                                 else if (Cave::Entity::isAngelVariant(editorPanel.getSelectedType()))
                                     openAngelPicker = true;
+                                else if (Cave::Entity::isSingerSlotType(editorPanel.getSelectedType()))
+                                    openSingerPicker = true;
                                 else if (Cave::Entity::isSoulVariant(editorPanel.getSelectedType()))
                                     openSoulPicker = true;
+                                else if (editorPanel.getSelectedType() == Cave::Entity::Type::Pet)
+                                    openPetProps = true;
                                 else if (Cave::Entity::isJimlin(editorPanel.getSelectedType()))
                                     openJimlinPicker = true;
                                 else if (Cave::Entity::isGateVariant(editorPanel.getSelectedType()))
@@ -2468,6 +2572,8 @@ bool Editor::run()
                                     openHiveWallPicker = true;
                                 else if (Cave::Entity::isMossVariant(editorPanel.getSelectedType()))
                                     openMossPicker = true;
+                                else if (Cave::Entity::isSandVariant(editorPanel.getSelectedType()))
+                                    openSandPicker = true;
                                 else
                                     openPegulPicker = true;
                             }
@@ -2639,6 +2745,28 @@ bool Editor::run()
                                 saveUndoSnapshot(map);
                                 wellPropsIndex = tileIndex;
                                 openPortalProps = true;
+                                tilePickerPos = ImVec2((float)e->position.x, (float)e->position.y);
+                            }
+                            else if (clicked == Cave::Entity::Type::Questo)
+                            {
+                                saveUndoSnapshot(map);
+                                wellPropsIndex = tileIndex;
+                                openQuestoProps = true;
+                                tilePickerPos = ImVec2((float)e->position.x, (float)e->position.y);
+                            }
+                            else if (clicked == Cave::Entity::Type::SingerBlock)
+                            {
+                                saveUndoSnapshot(map);
+                                wellPropsIndex = tileIndex;
+                                openSingerBlockProps = true;
+                                tilePickerPos = ImVec2((float)e->position.x, (float)e->position.y);
+                            }
+                            else if (clicked == Cave::Entity::Type::Singer
+                                || clicked == Cave::Entity::Type::SingerDoor)
+                            {
+                                saveUndoSnapshot(map);
+                                wellPropsIndex = tileIndex;
+                                openSingerBandProps = true;
                                 tilePickerPos = ImVec2((float)e->position.x, (float)e->position.y);
                             }
                             else if (clicked == Cave::Entity::Type::Singularity)
@@ -3098,6 +3226,25 @@ bool Editor::run()
         }
 
         {
+            if (openSandPicker)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##sand_variant");
+                openSandPicker = false;
+            }
+            if (ImGui::BeginPopup("##sand_variant"))
+            {
+                for (const auto& variant : Cave::Entity::Sand::VARIANTS)
+                {
+                    const bool selected = editorPanel.getSandType() == variant.type;
+                    if (ImGui::MenuItem(variant.label, nullptr, selected))
+                        editorPanel.setSandType(variant.type);
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        {
             if (openJimlinBlockPicker)
             {
                 ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
@@ -3305,6 +3452,260 @@ bool Editor::run()
                     {
                         map.caveEntities[wellPropsIndex].targetIndex = newPacked;
                         m_isDirty = true;
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            popEditorDialogStyle();
+        }
+
+        {
+            if (openQuestoProps)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##questo_props");
+                openQuestoProps = false;
+            }
+            if (ImGui::IsPopupOpen("##questo_props"))
+                ImGui::SetNextWindowSize(ImVec2(260.f, 0.f), ImGuiCond_Always);
+            pushEditorDialogStyle();
+            if (ImGui::BeginPopup("##questo_props"))
+            {
+                if (wellPropsIndex < 0 || wellPropsIndex >= map.width * map.height
+                    || map.caveEntities[wellPropsIndex].getType() != Cave::Entity::Type::Questo)
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+                else
+                {
+                    using Q = Cave::Entity::Questo;
+                    using W = Cave::Entity::Well;
+                    auto& ent = map.caveEntities[wellPropsIndex];
+                    int kind = Q::kind(ent);
+                    if (kind < Q::KIND_KILL || kind > Q::KIND_PETS) kind = Q::KIND_KILL;
+                    Cave::Entity::Type monster = Q::monster(ent);
+                    int count = Q::count(ent);
+
+                    const char* kindLabels[] = {
+                        "Kill monsters",
+                        "Deliver trapped monsters",
+                        "Deliver pets"
+                    };
+                    ImGui::TextUnformatted("Questo");
+                    ImGui::Separator();
+                    ImGui::TextUnformatted("Quest");
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::BeginCombo("##questo_kind", kindLabels[kind - 1]))
+                    {
+                        for (int i = 0; i < 3; ++i)
+                        {
+                            const bool selected = (kind == i + 1);
+                            if (ImGui::Selectable(kindLabels[i], selected))
+                                kind = i + 1;
+                            if (selected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (kind != Q::KIND_PETS)
+                    {
+                        struct QuestMonster {
+                            const char* label;
+                            Cave::Entity::Type type;
+                        };
+                        std::vector<QuestMonster> opts;
+                        const int nOpts = static_cast<int>(sizeof(W::SUMMON_OPTIONS) / sizeof(W::SUMMON_OPTIONS[0]));
+                        opts.reserve(static_cast<size_t>(nOpts) + 1);
+                        for (int i = 0; i < nOpts; ++i) {
+                            if (kind == Q::KIND_CAPTURE
+                                && W::SUMMON_OPTIONS[i].type == Cave::Entity::Type::Angel)
+                                continue;
+                            opts.push_back({ W::SUMMON_OPTIONS[i].label, W::SUMMON_OPTIONS[i].type });
+                            if (kind == Q::KIND_KILL
+                                && W::SUMMON_OPTIONS[i].type == Cave::Entity::Type::Angel)
+                                opts.push_back({ "Chaos", Cave::Entity::Type::Chaos });
+                        }
+                        int current = 0;
+                        bool found = false;
+                        for (int i = 0; i < static_cast<int>(opts.size()); ++i) {
+                            if (opts[static_cast<size_t>(i)].type == monster) {
+                                current = i;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found && !opts.empty()) {
+                            current = 0;
+                            monster = opts[0].type;
+                        }
+                        ImGui::TextUnformatted("Monster");
+                        ImGui::SetNextItemWidth(-1.f);
+                        const char* currentLabel = opts.empty() ? "" : opts[static_cast<size_t>(current)].label;
+                        if (ImGui::BeginCombo("##questo_monster", currentLabel))
+                        {
+                            for (int i = 0; i < static_cast<int>(opts.size()); ++i)
+                            {
+                                const bool selected = (i == current);
+                                if (ImGui::Selectable(opts[static_cast<size_t>(i)].label, selected))
+                                {
+                                    current = i;
+                                    monster = opts[static_cast<size_t>(i)].type;
+                                }
+                                if (selected) ImGui::SetItemDefaultFocus();
+                            }
+                            ImGui::EndCombo();
+                        }
+                    }
+                    ImGui::TextUnformatted("Number");
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::InputInt("##questo_count", &count))
+                        count = std::clamp(count, 1, Q::COUNT_MAX);
+                    const int monsterId = (kind == Q::KIND_PETS)
+                        ? static_cast<int>(Cave::Entity::Type::Pet)
+                        : static_cast<int>(monster);
+                    const int packed = Q::pack(kind, monsterId, count);
+                    if (packed != ent.homeIndex)
+                    {
+                        Q::setQuest(ent, kind, monsterId, count);
+                        m_isDirty = true;
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            popEditorDialogStyle();
+        }
+
+        {
+            if (openSingerPicker)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##singer_variant");
+                openSingerPicker = false;
+            }
+            if (ImGui::BeginPopup("##singer_variant"))
+            {
+                for (const auto& variant : Cave::Entity::SingerDoor::VARIANTS)
+                {
+                    const bool selected = editorPanel.getSingerType() == variant.type;
+                    if (ImGui::MenuItem(variant.label, nullptr, selected))
+                        editorPanel.setSingerType(variant.type);
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        {
+            if (openSingerBlockProps)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##singer_block_props");
+                openSingerBlockProps = false;
+            }
+            if (ImGui::IsPopupOpen("##singer_block_props"))
+                ImGui::SetNextWindowSize(ImVec2(220.f, 0.f), ImGuiCond_Always);
+            pushEditorDialogStyle();
+            if (ImGui::BeginPopup("##singer_block_props"))
+            {
+                if (wellPropsIndex < 0 || wellPropsIndex >= map.width * map.height
+                    || map.caveEntities[wellPropsIndex].getType() != Cave::Entity::Type::SingerBlock)
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+                else
+                {
+                    using B = Cave::Entity::SingerBlock;
+                    auto& ent = map.caveEntities[wellPropsIndex];
+                    int note = B::note(ent);
+                    ImGui::TextUnformatted("Singer Block");
+                    ImGui::Separator();
+                    ImGui::TextUnformatted("Note");
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::BeginCombo("##singer_note", B::label(note)))
+                    {
+                        for (int i = 0; i < B::NOTE_COUNT; ++i)
+                        {
+                            const bool selected = (note == i);
+                            if (ImGui::Selectable(B::label(i), selected))
+                                note = i;
+                            if (selected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (note != B::note(ent))
+                    {
+                        B::setNote(ent, note);
+                        m_isDirty = true;
+                    }
+                    int band = Cave::Entity::singerBand(ent);
+                    ImGui::TextUnformatted("Band");
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::InputInt("##singer_block_band", &band))
+                        band = std::clamp(band, 0, Cave::Entity::SINGER_BAND_MAX);
+                    if (band != Cave::Entity::singerBand(ent))
+                    {
+                        Cave::Entity::setSingerBand(ent, band);
+                        m_isDirty = true;
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            popEditorDialogStyle();
+        }
+
+        {
+            if (openSingerBandProps)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##singer_band_props");
+                openSingerBandProps = false;
+            }
+            if (ImGui::IsPopupOpen("##singer_band_props"))
+                ImGui::SetNextWindowSize(ImVec2(220.f, 0.f), ImGuiCond_Always);
+            pushEditorDialogStyle();
+            if (ImGui::BeginPopup("##singer_band_props"))
+            {
+                const bool ok = wellPropsIndex >= 0 && wellPropsIndex < map.width * map.height
+                    && (map.caveEntities[wellPropsIndex].getType() == Cave::Entity::Type::Singer
+                        || map.caveEntities[wellPropsIndex].getType() == Cave::Entity::Type::SingerDoor);
+                if (!ok)
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+                else
+                {
+                    auto& ent = map.caveEntities[wellPropsIndex];
+                    ImGui::TextUnformatted(ent.getType() == Cave::Entity::Type::Singer
+                        ? "Singer" : "Singer Door");
+                    ImGui::Separator();
+                    int band = Cave::Entity::singerBand(ent);
+                    ImGui::TextUnformatted("Band");
+                    ImGui::SetNextItemWidth(-1.f);
+                    if (ImGui::InputInt("##singer_band", &band))
+                        band = std::clamp(band, 0, Cave::Entity::SINGER_BAND_MAX);
+                    if (band != Cave::Entity::singerBand(ent))
+                    {
+                        Cave::Entity::setSingerBand(ent, band);
+                        m_isDirty = true;
+                    }
+                    if (ent.getType() == Cave::Entity::Type::Singer)
+                    {
+                        int difficulty = Cave::Entity::singerEasy(ent) ? 0 : 1;
+                        ImGui::TextUnformatted("Difficulty");
+                        ImGui::SetNextItemWidth(-1.f);
+                        const char* difficultyLabel = difficulty == 0 ? "Easy" : "Hard";
+                        if (ImGui::BeginCombo("##singer_difficulty", difficultyLabel))
+                        {
+                            if (ImGui::Selectable("Easy", difficulty == 0))
+                                difficulty = 0;
+                            if (ImGui::Selectable("Hard", difficulty == 1))
+                                difficulty = 1;
+                            ImGui::EndCombo();
+                        }
+                        const bool easy = difficulty == 0;
+                        if (easy != Cave::Entity::singerEasy(ent))
+                        {
+                            Cave::Entity::setSingerEasy(ent, easy);
+                            m_isDirty = true;
+                        }
                     }
                 }
                 ImGui::EndPopup();
@@ -3529,6 +3930,113 @@ bool Editor::run()
             popEditorDialogStyle();
         }
 
+        {
+            if (openPetProps)
+            {
+                ImGui::SetNextWindowPos(tilePickerPos, ImGuiCond_Always, ImVec2(0.f, 0.f));
+                ImGui::OpenPopup("##pet_props");
+                openPetProps = false;
+            }
+            if (ImGui::IsPopupOpen("##pet_props"))
+                ImGui::SetNextWindowSize(ImVec2(280.f, 0.f), ImGuiCond_Always);
+            pushEditorDialogStyle();
+            if (ImGui::BeginPopup("##pet_props"))
+            {
+                using P = Cave::Entity::Pet;
+                // Same Jimlin-slot variants as ##jimlin_variant so Pet can switch back.
+                for (const auto& variant : Cave::Entity::Jimlin::VARIANTS)
+                {
+                    const bool selected = editorPanel.getJimlinType() == variant.type;
+                    if (ImGui::MenuItem(variant.label, nullptr, selected)) {
+                        editorPanel.setJimlinType(variant.type);
+                        if (variant.type != Cave::Entity::Type::Pet)
+                            ImGui::CloseCurrentPopup();
+                    }
+                }
+
+                // Color UI only while Pet is still the active slot type.
+                if (editorPanel.getJimlinType() == Cave::Entity::Type::Pet) {
+                    ImGui::Separator();
+                    bool randomize = editorPanel.getPetRandomize();
+                    if (ImGui::Checkbox("Randomize", &randomize))
+                        editorPanel.setPetRandomize(randomize);
+                    randomize = editorPanel.getPetRandomize();
+
+                    int look = editorPanel.getPetPaletteLook();
+                    int hue = P::hue(look);
+                    float sat = P::saturation(look);
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Preview");
+                    {
+                        const sf::Texture& tiles = game.imageManager.getTexture(Image::Texture::CaveTiles);
+                        const int frame = static_cast<int>(ImGui::GetTime() * 8.0) % P::FRAME_COUNT;
+                        const int tex = P::FRAME_BASE + frame;
+                        constexpr unsigned tile = 32u;
+                        const unsigned cols = tiles.getSize().x / tile;
+                        static std::optional<sf::RenderTexture> petPreviewRT;
+                        if (!petPreviewRT.has_value()) {
+                            petPreviewRT.emplace(sf::Vector2u(tile, tile));
+                            petPreviewRT->setSmooth(false);
+                        }
+                        petPreviewRT->clear(sf::Color::Transparent);
+                        sf::RenderStates states;
+                        if (shaderManager.defaultShader())
+                            states.shader = shaderManager.defaultShader();
+                        if (cols > 0) {
+                            const int tx = tex % static_cast<int>(cols);
+                            const int ty = tex / static_cast<int>(cols);
+                            sf::Sprite spr(tiles, sf::IntRect(
+                                { tx * static_cast<int>(tile), ty * static_cast<int>(tile) },
+                                { static_cast<int>(tile), static_cast<int>(tile) }));
+                            spr.setColor(P::spriteTint(look));
+                            petPreviewRT->draw(spr, states);
+                        }
+                        petPreviewRT->display();
+                        ImGui::Image(*petPreviewRT, sf::Vector2f(64.f, 64.f));
+                    }
+                    ImGui::Spacing();
+
+                    if (randomize)
+                        ImGui::BeginDisabled();
+
+                    bool changed = false;
+                    ImGui::TextUnformatted("Hue");
+                    ImGui::BeginChild("##pet_hue_box",
+                        ImVec2(-1.f, ImGui::GetFrameHeightWithSpacing() + 16.f), true);
+                    ImGui::Dummy(ImVec2(0.f, 4.f));
+                    {
+                        float hueF = static_cast<float>(hue);
+                        if (drawWin98SliderFloat("##pet_hue", &hueF, 0.f, 255.f)) {
+                            hue = static_cast<int>(hueF + 0.5f);
+                            changed = true;
+                        }
+                    }
+                    ImGui::EndChild();
+
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted("Saturation");
+                    ImGui::BeginChild("##pet_sat_box",
+                        ImVec2(-1.f, ImGui::GetFrameHeightWithSpacing() + 16.f), true);
+                    ImGui::Dummy(ImVec2(0.f, 4.f));
+                    if (drawWin98SliderFloat("##pet_sat", &sat, 0.125f, 1.f))
+                        changed = true;
+                    ImGui::EndChild();
+
+                    if (randomize)
+                        ImGui::EndDisabled();
+
+                    if (changed) {
+                        editorPanel.setPetLook(P::enforceLook(
+                            hue, P::satByteFromSaturation(sat)));
+                    }
+                }
+
+                ImGui::EndPopup();
+            }
+            popEditorDialogStyle();
+        }
+
         if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             ImGui::GetIO().WantCaptureMouse = true;
 
@@ -3731,6 +4239,7 @@ bool Editor::run()
         rt.clear(sf::Color(20, 20, 20));
         blitCavePreview(rt);
         rt.setView(caveRenderView);
+        map.drawQuestoBubbles(rt);
 
         if (map.editorProbeIndex() >= 0)
         {
@@ -3858,7 +4367,7 @@ bool Editor::run()
             game.setCaveProperties(caveData.properties);
             originalProps = caveData.properties;
             auto p = game.getCaveProperties();
-            map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders);
+            map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders, caveData.quests, caveData.singerBands);
             map.setEditorMode();
             syncCaveBounds();
             caveCamera.setCentre(sf::Vector2f(caveCamera.getSize().x / 2.f, caveCamera.getSize().y / 2.f));
@@ -3941,7 +4450,7 @@ bool Editor::run()
                         game.setCaveProperties(caveData.properties);
                         originalProps = caveData.properties;
                         auto p = game.getCaveProperties();
-                        map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders);
+                        map.generateMap(&p, caveData.tileData, caveData.wells, caveData.portals, caveData.cosmics, caveData.genoms, caveData.hiveBubbles, caveData.waterUnders, caveData.trapFulls, caveData.elixirSurfaceUnders, caveData.quests, caveData.singerBands);
                         map.setEditorMode();
                         syncCaveBounds();
                         caveCamera.setCentre(sf::Vector2f(caveCamera.getSize().x / 2.f, caveCamera.getSize().y / 2.f));
@@ -4097,8 +4606,8 @@ bool Editor::run()
             Cave::Properties oldP = p;
             int diamondCount = (int)std::count_if(map.caveEntities.begin(), map.caveEntities.end(),
                 [](const Cave::Entity::Base& e) {
-                    return e.getType() == Cave::Entity::Type::Diamond ||
-                           e.getType() == Cave::Entity::Type::FragileDiamond;
+                    const auto t = e.getType();
+                    return Cave::Entity::isDiamondTile(t) || t == Cave::Entity::Type::Ore;
                 });
             Cave::editCaveProperties(window, p, p, diamondCount, trigger, m_developerMode, [&]()
             {
@@ -4154,6 +4663,8 @@ bool Editor::run()
                     || p.mossGrowthSpeed != oldP.mossGrowthSpeed
                     || p.roseFrequency != oldP.roseFrequency
                     || p.genomMutations != oldP.genomMutations
+                    || p.filterEffect != oldP.filterEffect
+                    || p.filterIntensity != oldP.filterIntensity
                     || p.unlimitedTime != oldP.unlimitedTime)
                 {
                     m_undoStack.push_back(std::move(preProps));
@@ -4251,6 +4762,8 @@ bool Editor::run()
                     std::vector<Cave::HiveBubbleRecord> newWaterUnders;
                     std::vector<Cave::HiveBubbleRecord> newElixirSurfaceUnders;
                     std::vector<Cave::TrapFullRecord> newTrapFulls;
+                    std::vector<Cave::PortalRecord> newQuests;
+                    std::vector<Cave::PortalRecord> newSingerBands;
                     for (int cy = 0; cy < copyH; cy++) {
                         for (int cx = 0; cx < copyW; cx++) {
                             int srcIdx = (srcY0 + cy + 1) * (int)oldP.width + (srcX0 + cx + 1);
@@ -4261,6 +4774,25 @@ bool Editor::run()
                                 rec.index = static_cast<uint16_t>(dstIdx);
                                 rec.packed = map.caveEntities[srcIdx].targetIndex;
                                 newWells.push_back(rec);
+                            }
+                            if (map.caveEntities[srcIdx].getType() == Cave::Entity::Type::Questo
+                                && Cave::Entity::Questo::kind(map.caveEntities[srcIdx]) != Cave::Entity::Questo::KIND_NONE) {
+                                Cave::PortalRecord rec;
+                                rec.index = static_cast<uint16_t>(dstIdx);
+                                rec.packed = map.caveEntities[srcIdx].homeIndex;
+                                newQuests.push_back(rec);
+                            }
+                            {
+                                const auto srcType = map.caveEntities[srcIdx].getType();
+                                if ((srcType == Cave::Entity::Type::Singer
+                                    || srcType == Cave::Entity::Type::SingerDoor
+                                    || srcType == Cave::Entity::Type::SingerBlock)
+                                    && Cave::Entity::singerPersistPacked(map.caveEntities[srcIdx]) != 0) {
+                                    Cave::PortalRecord rec;
+                                    rec.index = static_cast<uint16_t>(dstIdx);
+                                    rec.packed = Cave::Entity::singerPersistPacked(map.caveEntities[srcIdx]);
+                                    newSingerBands.push_back(rec);
+                                }
                             }
                             if (map.caveEntities[srcIdx].getType() == Cave::Entity::Type::Portal) {
                                 Cave::PortalRecord rec;
@@ -4315,7 +4847,7 @@ bool Editor::run()
                         }
                     }
 
-                    map.generateMap(&p, newTiles, newWells, newPortals, newCosmics, newGenoms, newHiveBubbles, newWaterUnders, newTrapFulls, newElixirSurfaceUnders);
+                    map.generateMap(&p, newTiles, newWells, newPortals, newCosmics, newGenoms, newHiveBubbles, newWaterUnders, newTrapFulls, newElixirSurfaceUnders, newQuests, newSingerBands);
                     map.setEditorMode();
                     syncCaveBounds();
                 }
@@ -4515,7 +5047,7 @@ bool Editor::run()
                 }
 #elif defined(__APPLE__) || defined(__linux__)
                 {
-                    // Use fork/exec to pass arguments directly — avoids shell quoting
+                    // Use fork/exec to pass arguments directly ? avoids shell quoting
                     // issues with spaces in filenames that std::system() cannot handle.
                     std::string caveArg  = "--cave=" + caveFilename;
                     std::string startArg = "--start=" + std::to_string(currentCaveIndex + 1);

@@ -1,5 +1,6 @@
 uniform sampler2D texture;
-// R = body water (UV distort), G = all water incl. surface (Color caustic wave),
+// R = water UV distort (full on body; fades toward top of surface tiles),
+// G = Color caustic wave (body + surface, same surface fade),
 // B = lava body (UV distort only, shorter wavelengths).
 uniform sampler2D waterMask;
 uniform float time;
@@ -215,8 +216,10 @@ void main()
             sampleUv = uv;
     }
     else if (bodyMask > 0.01) {
-        sampleUv.x += field * ax;
-        sampleUv.y += (field * 0.35 + sin((world.x / 64.0) * 5.5 + time * 0.9) * 0.25) * ay;
+        // Scale by R so surface mid?top fade softens the warp into open air.
+        float distortAmt = clamp(bodyMask, 0.0, 1.0);
+        sampleUv.x += field * ax * distortAmt;
+        sampleUv.y += (field * 0.35 + sin((world.x / 64.0) * 5.5 + time * 0.9) * 0.25) * ay * distortAmt;
         sampleUv = clamp(sampleUv, 0.0, 1.0);
         float sampleMask = texture2D(waterMask, sampleUv).r;
         if (sampleMask <= 0.01)

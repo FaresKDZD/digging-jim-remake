@@ -89,6 +89,24 @@ int Cave::Map::nearestJimIndex(const int& from) const {
 	return best;
 }
 
+int Cave::Map::nearestPlayerIndex(const int& from) const {
+	int best = OUT_OF_BOUNDS_INDEX;
+	int bestDist = 0x7fffffff;
+	const int fx = inBounds(from) ? from % width : 0;
+	const int fy = inBounds(from) ? from / width : 0;
+	for (int i = 0; i < width * height; ++i) {
+		if (!Cave::Entity::isPlayer(getEntityType(i))) continue;
+		const int dx = (i % width) - fx;
+		const int dy = (i / width) - fy;
+		const int dist = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+		if (dist < bestDist) {
+			bestDist = dist;
+			best = i;
+		}
+	}
+	return best;
+}
+
 int Cave::Map::nearestHiveGuardPrey(const int& from) const {
 	int best = OUT_OF_BOUNDS_INDEX;
 	int bestDist = 0x7fffffff;
@@ -157,6 +175,7 @@ bool Cave::Map::isRubyPrey(const int& index) const {
 	if (index == OUT_OF_BOUNDS_INDEX) return false;
 	if (Cave::Entity::isJimlin(getEntityType(index))) return false;
 	if (getEntityType(index) == Cave::Entity::Type::Jim) return false;
+	if (getEntityType(index) == Cave::Entity::Type::Pet) return false;
 	if (getEntityType(index) == Cave::Entity::Type::Chaos) return false;
 	if (!hasTrait(Cave::Entity::Trait::Crushable, index)) return false;
 	if (isFallableEntity(index)) return false;

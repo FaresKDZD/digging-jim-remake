@@ -56,7 +56,7 @@ void Cave::Map::load() {
 	}
 }
 
-void Cave::Map::generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells, const std::vector<Cave::PortalRecord>& portals, const std::vector<Cave::CosmicRecord>& cosmics, const std::vector<Cave::GenomRecord>& genoms, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles, const std::vector<Cave::HiveBubbleRecord>& waterUnders, const std::vector<Cave::TrapFullRecord>& trapFulls, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders) {
+void Cave::Map::generateMap(const Cave::Properties* properties, const std::vector<char>& tileData, const std::vector<Cave::WellRecord>& wells, const std::vector<Cave::PortalRecord>& portals, const std::vector<Cave::CosmicRecord>& cosmics, const std::vector<Cave::GenomRecord>& genoms, const std::vector<Cave::HiveBubbleRecord>& hiveBubbles, const std::vector<Cave::HiveBubbleRecord>& waterUnders, const std::vector<Cave::TrapFullRecord>& trapFulls, const std::vector<Cave::HiveBubbleRecord>& elixirSurfaceUnders, const std::vector<Cave::PortalRecord>& quests, const std::vector<Cave::PortalRecord>& singerBands) {
 
 	// Reset start door location
 	m_startDoorIndex = OUT_OF_BOUNDS_INDEX;
@@ -81,6 +81,8 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_waterUnder.assign(static_cast<size_t>(width * height), 0);
 	m_elixirSurfaceUnder.assign(static_cast<size_t>(width * height), 0);
 	m_nebulaRegenPending.assign(static_cast<size_t>(width * height), 0);
+	m_shaleDigTex.assign(static_cast<size_t>(width * height), -1);
+	m_shaleDigRot.assign(static_cast<size_t>(width * height), 0);
 	std::vector<int> startDoors;
 	for (int index = 0; index < width * height; ++index) {
 		m_loaded.push_back(false);
@@ -114,6 +116,10 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 		: Cave::Entity::Cosmic::GenesisPhase::None;
 	m_cosmicUnder.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	m_cosmicOver.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
+	m_questoCover.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
+	m_singerDoorOver.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
+	m_singerBlockSnap.clear();
+	m_singerListenIndex = -1;
 	m_soulBulletUnder.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 	m_nihilusSpaceAcc = 0;
 	const int players = m_game->mpPlayerCount();
@@ -181,6 +187,24 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 			caveEntities[index].targetIndex = portal.packed;
 	}
 
+	for (const auto& quest : quests) {
+		const int index = static_cast<int>(quest.index);
+		if (inBounds(index) && getEntityType(index) == Cave::Entity::Type::Questo) {
+			caveEntities[index].homeIndex = quest.packed;
+			caveEntities[index].dutyTicks = -1;
+		}
+	}
+
+	for (const auto& band : singerBands) {
+		const int index = static_cast<int>(band.index);
+		if (!inBounds(index)) continue;
+		const Cave::Entity::Type type = getEntityType(index);
+		if (type == Cave::Entity::Type::Singer
+			|| type == Cave::Entity::Type::SingerDoor
+			|| type == Cave::Entity::Type::SingerBlock)
+			Cave::Entity::applySingerPersist(caveEntities[index], band.packed);
+	}
+
 	for (const auto& genom : genoms) {
 		const int index = static_cast<int>(genom.index);
 		if (!inBounds(index)) continue;
@@ -193,6 +217,10 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 		if (type == Cave::Entity::Type::Fish) {
 			caveEntities[index].spawnCredit = genom.packed | Cave::Entity::Fish::LOOK_VALID;
 			caveEntities[index].extra = Cave::Entity::Fish::MODE_MOVE;
+			continue;
+		}
+		if (type == Cave::Entity::Type::Pet) {
+			caveEntities[index].spawnCredit = genom.packed | Cave::Entity::Pet::LOOK_VALID;
 		}
 	}
 
@@ -232,7 +260,7 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 			caveEntities[static_cast<size_t>(index)] = Cave::Entity::Water();
 			continue;
 		}
-		// Solids are not water-loggable — drop stale covered-water records.
+		// Solids are not water-loggable ? drop stale covered-water records.
 		if (!isWaterLoggable(index))
 			continue;
 		m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Water();
@@ -282,6 +310,7 @@ void Cave::Map::generateMap(const Cave::Properties* properties, const std::vecto
 	m_macowCookedEggsCarried = 0;
 	m_emptyTrapsCarried = 0;
 	m_fullTrapsCarried.clear();
+	// Pets do not persist across caves / reloads â€” clear with the rest of inventory.
 	m_inventoryOrder.clear();
 	m_inventorySelected = 0;
 	m_trapSlideUnder.clear();
@@ -605,6 +634,12 @@ std::vector<char> Cave::Map::exportTileData() const {
 			out[static_cast<size_t>(i)] = 0;
 			continue;
 		}
+		if (type == Cave::Entity::Type::SingerBlock) {
+			out[static_cast<size_t>(i)] = static_cast<char>(
+				Cave::Entity::SingerBlock::TILE_BASE
+				+ Cave::Entity::SingerBlock::note(caveEntities[static_cast<size_t>(i)]));
+			continue;
+		}
 		out[static_cast<size_t>(i)] = static_cast<char>(Cave::Data::getTileId(type));
 	}
 	return out;
@@ -665,12 +700,22 @@ void Cave::Map::survivalEnterPlay(const Cave::Properties* properties, const std:
 		m_macowEggsCarried = snap.eggs;
 		m_macowCookedEggsCarried = snap.cooked;
 		m_emptyTrapsCarried = snap.emptyTraps;
-		m_inventorySelected = snap.selected;
 		m_fullTrapsCarried = std::move(snap.fullTraps);
-		m_inventoryOrder = std::move(snap.order);
+		m_inventoryOrder.clear();
+		m_inventoryOrder.reserve(snap.order.size());
+		for (const InventorySlot& slot : snap.order) {
+			if (slot.type == Cave::Entity::Type::Pet || slot.count <= 0)
+				continue;
+			m_inventoryOrder.push_back(slot);
+		}
+		if (m_inventoryOrder.empty())
+			m_inventorySelected = 0;
+		else
+			m_inventorySelected = std::clamp(
+				snap.selected, 0, static_cast<int>(m_inventoryOrder.size()) - 1);
 	}
 
-	// Quota is 0 in survival — mark reached silently so Unlock never fires on load/stream.
+	// Quota is 0 in survival ? mark reached silently so Unlock never fires on load/stream.
 	m_quotaReached = true;
 	m_introDelayOccurred = true;
 	m_state = Cave::State::Play;
@@ -704,15 +749,22 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 	auto oldCosmicUnder = std::move(m_cosmicUnder);
 	auto oldCosmicOver = std::move(m_cosmicOver);
 	auto oldSoulBulletUnder = std::move(m_soulBulletUnder);
+	auto oldSingerDoor = std::move(m_singerDoorOver);
 
 	caveEntities.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_loaded.assign(static_cast<size_t>(n), true);
 	m_coveredGate.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_waterUnder.assign(static_cast<size_t>(n), 0);
 	m_elixirSurfaceUnder.assign(static_cast<size_t>(n), 0);
+	m_shaleDigTex.assign(static_cast<size_t>(n), -1);
+	m_shaleDigRot.assign(static_cast<size_t>(n), 0);
 	m_cosmicUnder.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_cosmicOver.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_questoCover.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_singerDoorOver.assign(static_cast<size_t>(n), Cave::Entity::Base());
 	m_soulBulletUnder.assign(static_cast<size_t>(n), Cave::Entity::Base());
+	m_singerBlockSnap.clear();
+	m_singerListenIndex = -1;
 
 	const auto oldInBounds = [&](int idx) {
 		return idx >= 0 && idx < static_cast<int>(oldEntities.size());
@@ -740,6 +792,8 @@ void Cave::Map::survivalShiftWindow(int tileDx, int tileDy, const std::vector<ch
 					m_cosmicOver[static_cast<size_t>(dst)] = std::move(oldCosmicOver[static_cast<size_t>(src)]);
 				if (src < static_cast<int>(oldSoulBulletUnder.size()))
 					m_soulBulletUnder[static_cast<size_t>(dst)] = std::move(oldSoulBulletUnder[static_cast<size_t>(src)]);
+				if (src < static_cast<int>(oldSingerDoor.size()))
+					m_singerDoorOver[static_cast<size_t>(dst)] = std::move(oldSingerDoor[static_cast<size_t>(src)]);
 			}
 			else {
 				caveEntities[static_cast<size_t>(dst)] =
@@ -1130,7 +1184,7 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 	const Cave::Entity::Type prev = getEntityType(index);
 	const Cave::Entity::Type placing = entity.getType();
 	// Painting water onto a loggable occupant (charger included) only layers water
-	// under it — do not tear down multi-tile structures first.
+	// under it ? do not tear down multi-tile structures first.
 	const bool layeringWater = placing == Cave::Entity::Type::Water
 		&& isWaterLoggable(caveEntities[index]);
 	int blockedPuffer = OUT_OF_BOUNDS_INDEX;
@@ -1206,7 +1260,7 @@ void Cave::Map::placeEntity(const int& index, Cave::Entity::Base& entity) {
 			|| (now != Cave::Entity::Type::Space && now != Cave::Entity::Type::Water
 				&& now != Cave::Entity::Type::NoType
 				&& isWaterLoggable(caveEntities[index]))) {
-			// Layer water under a loggable occupant (monster, gem, Jim, charger…).
+			// Layer water under a loggable occupant (monster, gem, Jim, charger?).
 			if (static_cast<int>(m_coveredGate.size()) != width * height)
 				m_coveredGate.assign(static_cast<size_t>(width * height), Cave::Entity::Base());
 			if (static_cast<int>(m_waterUnder.size()) != width * height)
@@ -1326,6 +1380,36 @@ void Cave::Map::collectWellRecords(std::vector<Cave::WellRecord>& out) const {
 	}
 }
 
+void Cave::Map::collectQuestoRecords(std::vector<Cave::PortalRecord>& out) const {
+	out.clear();
+	for (int index = 0; index < width * height; ++index) {
+		if (getEntityType(index) != Cave::Entity::Type::Questo) continue;
+		if (Cave::Entity::Questo::kind(caveEntities[index]) == Cave::Entity::Questo::KIND_NONE)
+			continue;
+		Cave::PortalRecord rec;
+		rec.index = static_cast<uint16_t>(index);
+		rec.packed = caveEntities[index].homeIndex;
+		out.push_back(rec);
+	}
+}
+
+void Cave::Map::collectSingerBandRecords(std::vector<Cave::PortalRecord>& out) const {
+	out.clear();
+	for (int index = 0; index < width * height; ++index) {
+		const Cave::Entity::Type type = getEntityType(index);
+		if (type != Cave::Entity::Type::Singer
+			&& type != Cave::Entity::Type::SingerDoor
+			&& type != Cave::Entity::Type::SingerBlock)
+			continue;
+		const int packed = Cave::Entity::singerPersistPacked(caveEntities[index]);
+		if (packed == 0) continue;
+		Cave::PortalRecord rec;
+		rec.index = static_cast<uint16_t>(index);
+		rec.packed = packed;
+		out.push_back(rec);
+	}
+}
+
 void Cave::Map::collectPortalRecords(std::vector<Cave::PortalRecord>& out) const {
 	out.clear();
 	for (int index = 0; index < width * height; ++index) {
@@ -1353,12 +1437,13 @@ void Cave::Map::collectGenomRecords(std::vector<Cave::GenomRecord>& out) const {
 	for (int index = 0; index < width * height; ++index) {
 		const Cave::Entity::Type type = getEntityType(index);
 		if (type != Cave::Entity::Type::Genom && type != Cave::Entity::Type::GenomEgg
-			&& type != Cave::Entity::Type::Fish)
+			&& type != Cave::Entity::Type::Fish
+			&& type != Cave::Entity::Type::Pet)
 			continue;
 		Cave::GenomRecord rec;
 		rec.index = static_cast<uint16_t>(index);
 		rec.packed = caveEntities[index].spawnCredit;
-		rec.behaviour = (type == Cave::Entity::Type::Fish)
+		rec.behaviour = (type == Cave::Entity::Type::Fish || type == Cave::Entity::Type::Pet)
 			? 0
 			: Cave::Entity::Genom::behaviourPacked(caveEntities[index]);
 		out.push_back(rec);
@@ -1395,7 +1480,7 @@ void Cave::Map::collectElixirSurfaceUnderRecords(std::vector<Cave::HiveBubbleRec
 	out.clear();
 	for (int index = 0; index < width * height; ++index) {
 		if (!isElixirSurfaceUnder(index)) continue;
-		// Bare surface elixir is already in tileData — only persist covered underlays.
+		// Bare surface elixir is already in tileData ? only persist covered underlays.
 		if (getEntityType(index) == Cave::Entity::Type::Elixir) continue;
 		Cave::HiveBubbleRecord rec;
 		rec.index = static_cast<uint16_t>(index);
@@ -1512,6 +1597,9 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		|| newType == Cave::Entity::Type::ViroExplosion
 		|| newType == Cave::Entity::Type::SingularityExplosion
 		|| newType == Cave::Entity::Type::PlantExplosion;
+	if (explodedToBlast && !editorIdle() && m_state == Cave::State::Play
+		&& Cave::Entity::isMonster(oldType))
+		noteQuestoKill(oldType);
 	// Keep water under loggable occupants; solids overwrite water instead.
 	if (oldType == Cave::Entity::Type::Water && newType != Cave::Entity::Type::Water
 		&& newType != Cave::Entity::Type::Space) {
@@ -1553,7 +1641,7 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		if (index < static_cast<int>(m_waterUnder.size()))
 			m_waterUnder[static_cast<size_t>(index)] = 0;
 	}
-	// Blasts (and solids) wipe covered surface elixir — never keep it under a blast.
+	// Blasts (and solids) wipe covered surface elixir ? never keep it under a blast.
 	if (hadCoveredElixir
 		&& (explodedToBlast
 			|| (!isWaterLoggable(entity)
@@ -1572,9 +1660,15 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 	// Vacating a cell restores covered water / surface elixir (explosions finish under
 	// water this way; surface elixir was already cleared on blast). Gates keep using
 	// restoreCoveredGate at their call sites.
+	if (explodedToBlast) {
+		if (index < static_cast<int>(m_coveredGate.size())
+			&& m_coveredGate[static_cast<size_t>(index)].getType() == Cave::Entity::Type::Flipflop)
+			m_coveredGate[static_cast<size_t>(index)] = Cave::Entity::Base();
+	}
 	if (getEntityType(index) == Cave::Entity::Type::Space) {
 		restoreCoveredWater(index);
 		restoreCoveredElixir(index);
+		restoreCoveredFlipflop(index);
 	}
 	// Phasing SoulBullet under this cell: blasts wipe it; open Space promotes it.
 	if (newType != Cave::Entity::Type::SoulBullet
@@ -1614,7 +1708,7 @@ void Cave::Map::setEntity(const int& index, Cave::Entity::Base&& entity) {
 		&& !Cave::Entity::isMonster(getEntityType(index))) {
 		m_cosmicOver[static_cast<size_t>(index)] = Cave::Entity::Base();
 	}
-	// Infestation is stored per-cell for Jimlins — drop when the host is replaced
+	// Infestation is stored per-cell for Jimlins ? drop when the host is replaced
 	// (moves transfer via transferJimlinParasite instead of setEntity).
 	if (index < static_cast<int>(m_jimlinParasiteFrames.size())
 		&& (!Cave::Entity::isJimlin(newType) || !Cave::Entity::isJimlin(oldType)))

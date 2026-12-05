@@ -108,7 +108,19 @@ namespace Sound {
         Soul,
 
         /// @brief Funnel soul absorb / Molder soul→bullet convert.
-        SoulDeform
+        SoulDeform,
+
+        /// @brief Flipflop changing between solid and passable.
+        Beat,
+
+        /// @brief Questo proximity chatter (3s, player inside the 9x9).
+        QuestoSpeech,
+
+        /// @brief Questo quest-complete cheer and vanish.
+        QuestoComplete,
+
+        /// @brief Twelve choir notes, 0.5s each, packed in singing_notes.wav.
+        SingingNotes
     };
 
 }

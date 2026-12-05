@@ -182,6 +182,12 @@ public:
     /// @brief Get the current cave luminance setting.
     int getLum() const;
 
+    /// @brief Get the current cave post filter (Cave::FilterEffect as uint32).
+    uint32_t getFilterEffect() const;
+
+    /// @brief Get filter intensity 0–100 (effects that support variable strength).
+    uint32_t getFilterIntensity() const;
+
     /// @brief Retrieve the active cave properties.
     Cave::Properties getCaveProperties();
 

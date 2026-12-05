@@ -40,6 +40,15 @@ namespace Sound {
         void play(const Sound::Effect& effect, float pitch = 1.f);
 
         /**
+         * @brief Play one slice of a buffer, then stop.
+         * Used for the 12 notes packed in singing_notes.wav.
+         */
+        void playSlice(const Sound::Effect& effect, float offsetSeconds, float durationSeconds);
+
+        /// @brief Play the last @p seconds of a loaded effect. Shorter clips play in full.
+        void playEnding(const Sound::Effect& effect, float seconds);
+
+        /**
          * @brief Play a sound effect in a continuous loop.
          * @param effect Enum identifier of the sound effect to loop.
          */
@@ -111,11 +120,20 @@ namespace Sound {
         /// @brief Map of sound effect identifiers to their active sound objects.
         std::unordered_map<Sound::Effect, std::unique_ptr<sf::Sound>> m_sounds;
 
+        struct ActiveSound {
+            std::unique_ptr<sf::Sound> sound;
+            /// @brief Stop once playback reaches this offset. Zero means play the whole buffer.
+            sf::Time stopAt{};
+        };
+
         /// @brief List of all currently active (playing) sounds.
-        std::vector<std::unique_ptr<sf::Sound>> m_activeSounds;
+        std::vector<ActiveSound> m_activeSounds;
 
         /// @brief One-shot effects already started this frame; duplicates are ignored.
         std::unordered_set<Sound::Effect> m_playedThisFrame;
+
+        /// @brief Choir notes already started this frame (one voice per pitch).
+        bool m_sungNote[12]{};
 
         /// @brief Map of music identifiers to their loaded tracks.
         std::unordered_map<Sound::Music, std::unique_ptr<sf::Music>> m_music;
